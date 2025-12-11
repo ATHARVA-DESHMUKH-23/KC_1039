@@ -39,6 +39,7 @@ import numpy as np
 from rclpy.node import Node
 from cv_bridge import CvBridge, CvBridgeError
 from geometry_msgs.msg import TransformStamped
+from std_msgs.msg import String
 from scipy.spatial.transform import Rotation as R
 from sensor_msgs.msg import CompressedImage, Image
 
@@ -84,7 +85,7 @@ def calculate_rectangle_area(coordinates):
 
 def detect_aruco(image):
     '''
-    Description:    Function to perform aruco detection and return each detail of aruco detected 
+    Description:    Function to perform aruco detection and return each detail of aruco detected
                     such as marker ID, distance, angle, width, center point location, etc.
 
     Args:
@@ -95,7 +96,7 @@ def detect_aruco(image):
         distance_from_rgb_list  (list):     Distance value of each aruco markers detected from RGB camera
         angle_aruco_list        (list):     Angle of all pose estimated for aruco marker
         width_aruco_list        (list):     Width of all detected aruco markers
-        ids                     (list):     List of all aruco marker IDs detected in a single frame 
+        ids                     (list):     List of all aruco marker IDs detected in a single frame
     '''
 
     ############ Function VARIABLES ############
@@ -103,15 +104,15 @@ def detect_aruco(image):
     # ->  You can remove these variables if needed. These are just for suggestions to let you get started
 
     # Use this variable as a threshold value to detect aruco markers of certain size.
-    # Ex: avoid markers/boxes placed far away from arm's reach position  
+    # Ex: avoid markers/boxes placed far away from arm's reach position
     aruco_area_threshold = 1500
 
-    # The camera matrix is defined as per camera info loaded from the plugin used. 
+    # The camera matrix is defined as per camera info loaded from the plugin used.
     # You may get this from /camer_info topic when camera is spawned in gazebo.
     # Make sure you verify this matrix once if there are calibration issues.
     cam_mat = np.array([[915.3003540039062, 0.0,642.724365234375], [0.0, 914.0320434570312, 361.9780578613281], [0.0, 0.0, 1.0]])
 
-    # The distortion matrix is currently set to 0. 
+    # The distortion matrix is currently set to 0.
     # We will be using it
     # during Stage 2 hardware as Intel Realsense Camera provides these camera info.
     dist_mat = np.array([0.0,0.0,0.0,0.0,0.0])
@@ -125,15 +126,15 @@ def detect_aruco(image):
     angle_aruco_list = []
     width_aruco_list = []
     ids = []
- 
+
     ############ ADD YOUR CODE HERE ############
 
 
-    # INSTRUCTIONS & HELP : 
+    # INSTRUCTIONS & HELP :
 
     #	->  Convert input BGR image to GRAYSCALE for aruco detection
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    
+
     #   ->  Use these aruco parameters-
     #       ->  Dictionary: 4x4_50 (4x4 only until 50 aruco IDs)
     aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -141,7 +142,7 @@ def detect_aruco(image):
     #   ->  Detect aruco marker in the image and store 'corners' and 'ids'
     parameters = cv2.aruco.DetectorParameters()
     detector = cv2.aruco.ArucoDetector(aruco_dict, parameters)
-    #       ->  HINT: Handle cases for empty markers detection. 
+    #       ->  HINT: Handle cases for empty markers detection.
     corners, ids, rejected = detector.detectMarkers(gray)
     center_aruco_list, distance_from_rgb_list, angle_aruco_list, width_aruco_list = [], [], [], []
 
@@ -153,6 +154,7 @@ def detect_aruco(image):
 
     #   ->  Calculate center points aruco list using math and distance from RGB camera using pose estimation of aruco marker
     #       ->  HINT: You may use numpy for center points and 'estimatePoseSingleMarkers' from cv2 aruco library for pose estimation
+    filtered_ids = []
     if ids is not None:
         cv2.aruco.drawDetectedMarkers(image, corners, ids)
         for i, corner in enumerate(corners):
@@ -160,6 +162,7 @@ def detect_aruco(image):
             (area, width) = calculate_rectangle_area(pts)
             if area < aruco_area_threshold:  # threshold
                 continue
+            filtered_ids.append(ids[i])
 
             cX = int(np.mean(pts[:, 0]))
             cY = int(np.mean(pts[:, 1]))
@@ -172,15 +175,15 @@ def detect_aruco(image):
             # print("rvec shape:", rvec)
             distance = np.linalg.norm(tvec[0][0])
             distance_from_rgb_list.append(distance)
-            angle_aruco_list.append(rvec[0][0][2]) 
+            angle_aruco_list.append(rvec[0][0][2])
             cv2.drawFrameAxes(image, cam_mat, dist_mat, rvec, tvec, 0.1)
-    
+
     #   ->  Draw frame axes from coordinates received using pose estimation
     #       ->  HINT: You may use 'cv2.drawFrameAxes'
 
     ############################################
 
-    return center_aruco_list, distance_from_rgb_list, angle_aruco_list, width_aruco_list, ids
+    return center_aruco_list, distance_from_rgb_list, angle_aruco_list, width_aruco_list, filtered_ids
 
 
 ##################### CLASS DEFINITION #######################
@@ -204,10 +207,16 @@ class aruco_tf(Node):
 
         ############ Topic SUBSCRIPTIONS ############
 
-        self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
-        self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
+        self.color_cam_sub = self.create_subscription(Image, '/camera/camera/color/image_raw', self.colorimagecb, 10)
+        self.depth_cam_sub = self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self.depthimagecb, 10)
+        # self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
+        # self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
 
+        self.request_sub = self.create_subscription(String, '/ur5/request', self.ur5_request_cb, 10)
         ############ Constructor VARIABLES/OBJECTS ############
+
+        self.detect_fertilizer = True      # always ON
+        self.detect_cart = False           # OFF until request arrives
 
         image_processing_rate = 0.2                                                     # rate of time to process image (seconds)
         self.bridge = CvBridge()                                                        # initialise CvBridge object for image conversion
@@ -215,14 +224,22 @@ class aruco_tf(Node):
         self.listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.br = tf2_ros.TransformBroadcaster(self)                                    # object as transform broadcaster to send transform wrt some frame_id
         self.timer = self.create_timer(image_processing_rate, self.process_image)       # creating a timer based function which gets called on every 0.2 seconds (as defined by 'image_processing_rate' variable)
-        
+
         self.cv_image = None                                                            # colour raw image variable (from colorimagecb())
         self.depth_image = None                                                         # depth image variable (from depthimagecb())
 
+    def ur5_request_cb(self, msg: String):
+        # Accept only the exact request
+        if msg.data == "REQUEST_FERTILIZER":
+            self.get_logger().info("Received REQUEST_FERTILIZER -> enabling detection")
+            self.detect_cart = True
+        else:
+            # If other messages exist, ignore or handle accordingly
+            pass
 
     def depthimagecb(self, data):
         '''
-        Description:    Callback function for aligned depth camera topic. 
+        Description:    Callback function for aligned depth camera topic.
                         Use this function to receive image depth data and convert to CV2 image
 
         Args:
@@ -234,10 +251,10 @@ class aruco_tf(Node):
         ############ ADD YOUR CODE HERE ############
         try:
             self.depth_image = self.bridge.imgmsg_to_cv2(data,desired_encoding="passthrough")
-            
+
         except CvBridgeError as e:
-            self.get_logge().error(f"Depth image conversion failed: {e}")
-        
+            self.get_logger().error(f"Depth image conversion failed: {e}")
+
 
         ############################################
 
@@ -258,7 +275,7 @@ class aruco_tf(Node):
             cv_image = self.bridge.imgmsg_to_cv2(data, desired_encoding="bgr8")
             # If image is mirrored, uncomment:
             # cv_image = cv2.flip(cv_image, 1)
-            self.cv_image = cv_image        
+            self.cv_image = cv_image
         except CvBridgeError as e:
             self.get_logger().error(f"Color image conversion failed: {e}")
 
@@ -278,14 +295,14 @@ class aruco_tf(Node):
         # These are the variables defined from camera info topic such as image pixel size, focalX, focalY, etc.
         # Make sure you verify these variable values once. As it may affect your result.
         # You can find more on these variables here -> http://docs.ros.org/en/melodic/api/sensor_msgs/html/msg/CameraInfo.html
-        
+
         sizeCamX = 1280
         sizeCamY = 720
         centerCamX = 642.724365234375
         centerCamY = 361.9780578613281
         focalX = 915.3003540039062
         focalY = 914.0320434570312
-            
+
 
         ############ ADD YOUR CODE HERE ############
         if self.cv_image is None or self.depth_image is None:
@@ -294,18 +311,32 @@ class aruco_tf(Node):
         centers, distances, angles, widths, ids = detect_aruco(self.cv_image)
         if ids is None:
             return
-        # INSTRUCTIONS & HELP : 
+
+        # INSTRUCTIONS & HELP :
 
         #	->  Get aruco center, distance from rgb, angle, width and ids list from 'detect_aruco_center' defined above
-        
-        #   ->  Loop over detected box ids received to calculate position and orientation transform to publish TF 
-        for i, marker_id in enumerate(ids.flatten()):
+
+        #   ->  Loop over detected box ids received to calculate position and orientation transform to publish TF
+        for i, marker_id in enumerate(ids):
+            # ---- DETECTION GATING ----
+            if marker_id == 3:
+                # Fertilizer → always allowed
+                pass
+
+            elif marker_id == 6:
+                # Cart → only detect after request
+                if not self.detect_cart:
+                    continue  # skip cart until request
+
+            else:
+                # Any other markers: ignore or handle similarly
+                continue
             cX, cY = centers[i]
             distance = distances[i]
             angle = angles[i]
 
         #   ->  Use this equation to correct the input aruco angle received from cv2 aruco function 'estimatePoseSingleMarkers' here
-        #       It's a correction formula- 
+        #       It's a correction formula-
         #       angle_aruco = (0.788*angle_aruco) - ((angle_aruco**2)/3160)
             angle = (0.788 * angle) - ((angle ** 2) / 3160)
 
@@ -313,12 +344,12 @@ class aruco_tf(Node):
             r = R.from_euler('zyx', [angle, 0, np.deg2rad(315)])
             quat = r.as_quat()  # x, y, z, w
         #   ->  Use center_aruco_list to get realsense depth and log them down. (divide by 1000 to convert mm to m)
-            
+
         #   ->  Use this formula to rectify x, y, z based on focal length, center value and size of image
         #       x = distance_from_rgb * (sizeCamX - cX - centerCamX) / focalX
         #       y = distance_from_rgb * (sizeCamY - cY - centerCamY) / focalY
         #       z = distance_from_rgb
-        #       where, 
+        #       where,
         #               cX, and cY from 'center_aruco_list'
         #               distance_from_rgb is depth of object calculated in previous step
         #               sizeCamX, sizeCamY, centerCamX, centerCamY, focalX and focalY are defined above
@@ -326,17 +357,17 @@ class aruco_tf(Node):
             y = distance * (sizeCamY - cY - centerCamY) / focalY
             z = distance
 
-        #   ->  Now, mark the center points on image frame using cX and cY variables with help of 'cv2.cirle' function 
+        #   ->  Now, mark the center points on image frame using cX and cY variables with help of 'cv2.cirle' function
             cv2.circle(self.cv_image, (cX, cY), 5, (0, 0, 255), -1)
 
             #naming according to Aruco Ids
             if(marker_id==3):
-                names="fertilizer_1"
+                names="fertiliser_1"
             elif(marker_id==6):
                 names="cart"
             else: names = "obj_"+str(marker_id)
-        #   ->  Here, till now you receive coordinates from camera_link to aruco marker center position. 
-        #       So, publish this transform w.r.t. camera_link using Geometry Message - TransformStamped 
+        #   ->  Here, till now you receive coordinates from camera_link to aruco marker center position.
+        #       So, publish this transform w.r.t. camera_link using Geometry Message - TransformStamped
         #       so that we will collect it's position w.r.t base_link in next step.
         #       Use the following frame_id-
         #           frame_id = 'camera_link'
@@ -345,13 +376,13 @@ class aruco_tf(Node):
             t.header.stamp = self.get_clock().now().to_msg()
             t.header.frame_id ="camera_link"
             t.child_frame_id = f"1039_{names}"
-            
+
             if(marker_id==3):
-                t.transform.translation.x = z-0.15
+                t.transform.translation.x = z-0.16
                 t.transform.translation.y = x+0.14
                 t.transform.translation.z = y-0.05
             else:
-                t.transform.translation.x = z
+                t.transform.translation.x = z-0.05
                 t.transform.translation.y = x
                 t.transform.translation.z = y
 
@@ -367,12 +398,12 @@ class aruco_tf(Node):
             t.transform.rotation.w = quat[3]
             self.br.sendTransform(t)
         #   ->  Then finally lookup transform between base_link and obj frame to publish the TF
-        #       You may use 'lookup_transform' function to pose of obj frame w.r.t base_link 
+        #       You may use 'lookup_transform' function to pose of obj frame w.r.t base_link
         #   ->  And now publish TF between object frame and base_link
         #       Use the following frame_id-
         #           frame_id = 'base_link'
         #           child_frame_id = 'obj_<marker_id>'          Ex: obj_20, where 20 is aruco marker ID
-        
+
             try:
                 trans = self.tf_buffer.lookup_transform('base_link', f'1039_{names}', rclpy.time.Time())
                 base_t = TransformStamped()
@@ -390,7 +421,7 @@ class aruco_tf(Node):
         #   ->  NOTE:   The Z axis of TF should be pointing inside the box (Purpose of this will be known in task 1C)
         #               Also, auto eval script will be judging angular difference as well. So, make sure that Z axis is inside the box (Refer sample images on Portal - MD book)
         # cv2.imshow("Aruco Detection", self.cv_image)
-        cv2.waitKey(1)
+        # cv2.waitKey(1)
 
         ############################################
 
@@ -419,12 +450,10 @@ def main():
 
 if __name__ == '__main__':
     '''
-    Description:    If the python interpreter is running that module (the source file) as the main program, 
-                    it sets the special __name__ variable to have a value “__main__”. 
+    Description:    If the python interpreter is running that module (the source file) as the main program,
+                    it sets the special __name__ variable to have a value “__main__”.
                     If this file is being imported from another module, __name__ will be set to the module’s name.
                     You can find more on this here -> https://www.geeksforgeeks.org/what-does-the-if-__name__-__main__-do/
     '''
 
     main()
-
-

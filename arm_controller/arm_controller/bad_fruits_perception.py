@@ -1,34 +1,3 @@
-#!/usr/bin/python3
-# -*- coding: utf-8 -*-
-
-'''
-*****************************************************************************************
-*
-*        		===============================================
-*           		    Krishi coBot (KC) Theme (eYRC 2025-26)
-*        		===============================================
-*
-*  This script should be used to implement Task 1B of Krishi coBot (KC) Theme (eYRC 2025-26).
-*
-*  This software is made available on an "AS IS WHERE IS BASIS".
-*  Licensee/end user indemnifies and will keep e-Yantra indemnified from
-*  any and all claim(s) that emanate from the use of the Software or
-*  breach of the terms of this agreement.
-*
-*****************************************************************************************
-'''
-
-# Team ID:          [ 1039 ]
-# Author List:		[Atharva Deshmukh, Sumit Shelwane, Rajvardhan Deshmukh]
-# Filename:		    task1b_boiler_plate.py
-# Functions:
-#			        [ Comma separated list of functions in this file ]
-# Nodes:		    Add your publishing and subscribing node
-#			        Publishing Topics  - [ /tf ]
-#                   Subscribing Topics - [ /camera/aligned_depth_to_color/image_raw, /etc... ]
-
-
-
 import sys
 import rclpy
 from rclpy.node import Node
@@ -55,6 +24,7 @@ class FruitsTF(Node):
         self.bridge = CvBridge()
         self.cv_image = None
         self.depth_image = None
+        self.hsv_image = None
 
         # callback group handling
         if DISABLE_MULTITHREADING:
@@ -62,9 +32,10 @@ class FruitsTF(Node):
         else:
             self.cb_group = ReentrantCallbackGroup()
 
-        # Subscriptions - use actual topics seen on your system
-        self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10, callback_group=self.cb_group)
-        self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10, callback_group=self.cb_group)
+        self.color_cam_sub = self.create_subscription(Image, '/camera/camera/color/image_raw', self.colorimagecb, 10)
+        self.depth_cam_sub = self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self.depthimagecb, 10)
+        # self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
+        # self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
 
         # Timer for periodic processing
         self.create_timer(0.2, self.process_image, callback_group=self.cb_group)
@@ -74,8 +45,11 @@ class FruitsTF(Node):
 
         if SHOW_IMAGE:
             cv2.namedWindow('fruits_tf_view', cv2.WINDOW_NORMAL)
+            cv2.setMouseCallback('fruits_tf_view', self.on_mouse)
 
         self.get_logger().info("FruitsTF boilerplate node started.")
+
+
 
     # ---------------- Callbacks ----------------
     def depthimagecb(self, data):
@@ -85,7 +59,7 @@ class FruitsTF(Node):
         try:
             # convert (keep passthrough so we can inspect dtype)
             depth_cv = self.bridge.imgmsg_to_cv2(data, desired_encoding="passthrough")
-            
+
             self.depth_image = depth_cv
         except Exception as e:
             self.get_logger().error(f"Depth conversion error: {e}")
@@ -98,14 +72,35 @@ class FruitsTF(Node):
         """
         try:
             cv_image = self.bridge.imgmsg_to_cv2(data, desired_encoding="bgr8")
-            
+
             self.cv_image = cv_image
+            self.hsv_image = cv2.cvtColor(cv_image, cv2.COLOR_BGR2HSV)
         except Exception as e:
             self.get_logger().error(f"Color conversion error: {e}")
+
+
 
         ############ ADD YOUR CODE HERE ############
 
 
+    def get_tray_roi(self,h,w):
+        '''FOR remote setup'''
+        tray_roi = np.array([[
+            (0, h//2),            # top-left corner
+            (w//3, h//2),         # mid-top
+            (w//3, h),         # mid-bottom
+            (0, h)             # bottom-left
+        ]], dtype=np.int32)
+
+
+        '''FOR gazebo simulation '''
+        # tray_roi = np.array([[
+        #     (0, h//3.2),            # top-left corner
+        #     (w//3, h//3.2),         # mid-top
+        #     (w//3, h//1.8),         # mid-bottom
+        #     (0, h//1.8)             # bottom-left
+        # ]], dtype=np.int32)
+        return tray_roi
 
     def bad_fruit_detection(self, rgb_image):
         '''
@@ -120,12 +115,8 @@ class FruitsTF(Node):
         # 1. Define ROI polygon for the tray on the left side
         h, w = rgb_image.shape[:2]
         # Adjust these points to match your tray location in pixels
-        tray_roi = np.array([[
-            (0, h//3.2),            # top-left corner
-            (w//3, h//3.2),         # mid-top
-            (w//3, h//1.8),         # mid-bottom
-            (0, h//1.8)             # bottom-left
-        ]], dtype=np.int32)
+
+        tray_roi = self.get_tray_roi(h,w)
 
         # Create blank mask then fill ROI polygon
         roi_mask = np.zeros((h, w), dtype=np.uint8)
@@ -143,20 +134,22 @@ class FruitsTF(Node):
         hsv = cv2.cvtColor(rgb_image, cv2.COLOR_BGR2HSV)
 
         # 3. Apply your bad‐fruit HSV threshold
-        lower_gray = np.array([0, 0, 80])
-        upper_gray = np.array([180, 60, 255])
+        lower_gray = np.array([0,   0,  50])
+        upper_gray = np.array([179, 60, 255])
 
-        lower_green = np.array([35, 60, 60])
+        lower_green = np.array([35, 50, 60])
         upper_green = np.array([85, 255, 255])
-        
-        ## 3.5 indivaual masking 
+
+
+
+        ## 3.5 indivaual masking
         gray_mask = cv2.inRange(hsv, lower_gray, upper_gray)
         green_mask = cv2.inRange(hsv, lower_green, upper_green)
 
         # 4. Restrict both mask to ROI
         gray_mask = cv2.bitwise_and(gray_mask, gray_mask, mask=roi_mask)
         green_mask = cv2.bitwise_and(green_mask, green_mask, mask=roi_mask)
-        
+
         ## 4.5 Combine — fruit valid only if green is near gray
         kernel = np.ones((15, 15), np.uint8)
         green_dilated = cv2.dilate(green_mask, kernel, iterations=1)
@@ -174,9 +167,9 @@ class FruitsTF(Node):
         fruit_id = 1
         for cnt in contours:
             area = cv2.contourArea(cnt)
-            if not (500 < area < 10000):
+            if not (700 < area < 10000):
                 continue
-
+            print(area)
             x, y, w_box, h_box = cv2.boundingRect(cnt)
             cX = x + w_box // 2
             cY = y + h_box // 2
@@ -205,6 +198,13 @@ class FruitsTF(Node):
             bad_fruits.append(fruit_info)
             fruit_id += 1
 
+            if SHOW_IMAGE:
+                gray_vis  = cv2.resize(gray_mask, (640, 360))
+                green_vis = cv2.resize(green_mask, (640, 360))
+                cv2.imshow("gray_mask", gray_vis)
+                cv2.imshow("green_mask", green_vis)
+                cv2.waitKey(1)
+
             # Visualize only within ROI
             # if SHOW_IMAGE:
             #     cv2.rectangle(rgb_image, (x, y), (x + w_box, y + h_box), (0, 255, 0), 2)
@@ -213,7 +213,18 @@ class FruitsTF(Node):
 
         return bad_fruits
 
-        
+
+
+    def on_mouse(self, event, x, y, flags, param):
+        # show HSV when you move or click
+        if self.hsv_image is None:
+            return
+
+        if event == cv2.EVENT_LBUTTONDOWN or event == cv2.EVENT_MOUSEMOVE:
+            h, s, v = self.hsv_image[y, x]
+            # Log to terminal
+            self.get_logger().info(f"HSV at ({x},{y}) = H:{int(h)} S:{int(s)} V:{int(v)}")
+
     def process_image(self):
         """
         Timer-driven loop for periodic image processing.
@@ -324,12 +335,7 @@ class FruitsTF(Node):
 
             # AOI polygon (tray ROI)
             h, w = vis_img.shape[:2]
-            tray_roi = np.array([[
-                (0, 0),
-                (w // 2, 0),
-                (w // 2, h),
-                (0, h)
-            ]], dtype=np.int32)
+            tray_roi = self.get_tray_roi(h,w)
 
             overlay = vis_img.copy()
             cv2.polylines(overlay, tray_roi, isClosed=True, color=(0, 0, 255), thickness=2)
@@ -356,16 +362,15 @@ class FruitsTF(Node):
 
             # Optional local OpenCV window
             if SHOW_IMAGE:
-                display_img = cv2.resize(vis_img, (640, 360))
-                cv2.imshow('fruits_tf_view', display_img)
+                cv2.imshow('fruits_tf_view', vis_img)
                 cv2.waitKey(1)
 
         except Exception as e:
             self.get_logger().error(f"Debug image error: {e}")
 
-                    
 
-       
+
+
 def main(args=None):
     rclpy.init(args=args)
     node = FruitsTF()
