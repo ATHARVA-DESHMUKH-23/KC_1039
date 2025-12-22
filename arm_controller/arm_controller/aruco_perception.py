@@ -421,8 +421,8 @@ class aruco_tf(Node):
 
         #   ->  NOTE:   The Z axis of TF should be pointing inside the box (Purpose of this will be known in task 1C)
         #               Also, auto eval script will be judging angular difference as well. So, make sure that Z axis is inside the box (Refer sample images on Portal - MD book)
-        # cv2.imshow("Aruco Detection", self.cv_image)
-        # cv2.waitKey(1)
+        cv2.imshow("Aruco Detection", self.cv_image)
+        cv2.waitKey(1)
 
         ############################################
 

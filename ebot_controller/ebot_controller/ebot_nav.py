@@ -84,7 +84,7 @@ class EBotNavigator(Node):
         
         
         self.mission_queue = [
-            'dock','scan_all','r2_left','home'
+            'dock','scan_all','dock','r1_right','home'
         ]
         
         # self.mission_queue = [
@@ -111,6 +111,11 @@ class EBotNavigator(Node):
         # flag: eBot should stay stopped at dock until fertilizer is placed
         self.waiting_for_fertilizer = False
 
+        #Request Returning OF Fertiliser
+        self.dock_visit_count = 0
+        self.waiting_for_return = False
+
+
         self.timer = self.create_timer(1.0 / CONTROL_HZ, self.control_loop)
 
         # plan initial route when odom available — we'll trigger planning on first loop
@@ -134,18 +139,26 @@ class EBotNavigator(Node):
 
         # DOCK_STATION message example: "DOCK_STATION,0.23,-2.37"
         if data.upper().startswith("DOCK_STATION"):
+            self.dock_visit_count += 1
             self.get_logger().info(f"Dock station detected ({data}) → stopping and requesting UR5 operation")
 
             # Stop robot until UR5 is done
             self.waiting_for_fertilizer = True
+            self.waiting_for_return = False
             self.stop_until = None  # override any short pause
 
             # --- Publish request to start UR5 arm sequence ---
             req = String()
-            req.data = "REQUEST_FERTILIZER"
-            self.ur5_request_pub.publish(req)
-            self.get_logger().info("Published REQUEST_FERTILIZER to /ur5/request")
+            if self.dock_visit_count == 1:
+                req.data = "REQUEST_FERTILIZER"
+                self.get_logger().info("Requesting fertilizer delivery")
 
+            else:
+                req.data = "REQUEST_FERTILIZER_RETURN"
+                self.waiting_for_return = True
+                self.get_logger().info("Requesting fertilizer return")
+
+            self.ur5_request_pub.publish(req)
             return
 
         # other detections → normal 2s pause
@@ -154,12 +167,25 @@ class EBotNavigator(Node):
 
     def ur5_status_cb(self, msg: String):
         status = msg.data.strip()
-        if status == "PLACED_FERTILIZER":
-            if self.waiting_for_fertilizer:
-                self.get_logger().info("UR5 completed fertilizer placement → resuming navigation in 2s")
-                self.stop_until = time.time() + 2.0
 
-            self.waiting_for_fertilizer = False
+        # --- Case 1: normal fertilizer placement ---
+        if status == "PLACED_FERTILIZER":
+            if self.waiting_for_fertilizer and not self.waiting_for_return:
+                self.get_logger().info(
+                    "UR5 placed fertilizer → resuming navigation"
+                )
+                self.stop_until = time.time() + 2.0
+                self.waiting_for_fertilizer = False
+
+        # --- Case 2: fertilizer return ---
+        elif status == "PLACING":
+            if self.waiting_for_return:
+                self.get_logger().info(
+                    "UR5 started placing fertilizer back → resuming navigation"
+                )
+                self.waiting_for_fertilizer = False
+                self.waiting_for_return = False
+                self.stop_until = time.time() + 1.0
 
     # ---------- sensor helpers ----------
     def _min_distance_in_sector(self, start_angle, end_angle):
