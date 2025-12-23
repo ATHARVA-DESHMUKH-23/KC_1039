@@ -13,6 +13,8 @@ import math
 import time
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
+import signal
+
 
 # ===== Parameters =====
 POS_TOLERANCE = 0.3
@@ -30,15 +32,16 @@ STUCK_TIMEOUT = 3.0
 
 # Graph nodes and connectivity (use coordinates you provided)
 GRAPH_NODES = {
-    'r1_left':  (1, 4),
-    'r1_right': (1, 0.5),
-    'r2_left':  (0, 4),
-    'r2_right': (0, 0.5),
-    'r3_left':  (-1, 4),
-    'r3_right': (-1, 0.5),
-    'home':     (0, 0),
-    'dock':     (1, 2)
+    'r1_left':  (4.5, -1.5),
+    'r1_right': (0.2, -1.5),
+    'r2_left':  (4.5, 0.0),
+    'r2_right': (0.2, 0.0),
+    'r3_left':  (4.5, 1.5),
+    'r3_right': (0.2, 1.5),
+    'home':     (0.0, 0.0),
+    'dock':     (2.0, -1.5)
 }
+
 
 
 
@@ -133,6 +136,15 @@ class EBotNavigator(Node):
         siny = 2.0 * (q.w * q.z + q.x * q.y)
         cosy = 1.0 - 2.0 * (q.y**2 + q.z**2)
         self.pose_yaw = math.atan2(siny, cosy)
+
+    def safe_shutdown(self):
+        try:
+            t = Twist()
+            self.cmd_pub.publish(t)
+            time.sleep(0.1)
+        except Exception:
+            pass
+
 
     def shape_detection_cb(self, msg: String):
         data = msg.data.strip()
@@ -517,14 +529,22 @@ class EBotNavigator(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = EBotNavigator()
+
+    def sigint_handler(signum, frame):
+        # This runs BEFORE rclpy shuts down
+        node.safe_shutdown()
+        node.get_logger().info("SIGINT → robot stopped safely")
+        rclpy.shutdown()
+
+    signal.signal(signal.SIGINT, sigint_handler)
+
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
-        node.get_logger().info("Shutdown requested")
     finally:
-        node.publish_stop()
-        node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            node.safe_shutdown()
+            node.destroy_node()
+            rclpy.shutdown()
 
 if __name__ == "__main__":
     main()
