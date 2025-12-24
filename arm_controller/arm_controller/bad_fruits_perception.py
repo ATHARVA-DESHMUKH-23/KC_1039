@@ -32,10 +32,10 @@ class FruitsTF(Node):
         else:
             self.cb_group = ReentrantCallbackGroup()
 
-        # self.color_cam_sub = self.create_subscription(Image, '/camera/camera/color/image_raw', self.colorimagecb, 10)
-        # self.depth_cam_sub = self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self.depthimagecb, 10)
-        self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
-        self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
+        self.color_cam_sub = self.create_subscription(Image, '/camera/camera/color/image_raw', self.colorimagecb, 10)
+        self.depth_cam_sub = self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self.depthimagecb, 10)
+        # self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
+        # self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
 
         # Timer for periodic processing
         self.create_timer(0.2, self.process_image, callback_group=self.cb_group)
@@ -85,21 +85,21 @@ class FruitsTF(Node):
 
     def get_tray_roi(self,h,w):
         '''FOR remote setup'''
-        # tray_roi = np.array([[
-        #     (0, h//2),            # top-left corner
-        #     (w//3, h//2),         # mid-top
-        #     (w//3, h),         # mid-bottom
-        #     (0, h)             # bottom-left
-        # ]], dtype=np.int32)
+        tray_roi = np.array([[
+            (0, h//2),            # top-left corner
+            (w//3, h//2),         # mid-top
+            (w//3, h),         # mid-bottom
+            (0, h)             # bottom-left
+        ]], dtype=np.int32)
 
 
         '''FOR gazebo simulation '''
-        tray_roi = np.array([[
-            (0, h//3.2),            # top-left corner
-            (w//3, h//3.2),         # mid-top
-            (w//3, h//1.8),         # mid-bottom
-            (0, h//1.8)             # bottom-left
-        ]], dtype=np.int32)
+        # tray_roi = np.array([[
+        #     (0, h//3.2),            # top-left corner
+        #     (w//3, h//3.2),         # mid-top
+        #     (w//3, h//1.8),         # mid-bottom
+        #     (0, h//1.8)             # bottom-left
+        # ]], dtype=np.int32)
         
         return tray_roi
 

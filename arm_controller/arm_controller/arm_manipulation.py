@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 import rclpy
 from rclpy.node import Node
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import TwistStamped
 import numpy as np
 import time
+import math
 
 # TF imports
 import tf_transformations
@@ -11,10 +12,14 @@ from tf2_ros import Buffer, TransformListener
 from geometry_msgs.msg import TransformStamped
 from std_msgs.msg import Float64MultiArray
 from std_msgs.msg import String, Float64MultiArray
+from sensor_msgs.msg import JointState
+from control_msgs.msg import JointJog
+
 
 
 # magnet attach/detach imports
-from linkattacher_msgs.srv import AttachLink, DetachLink
+# from linkattacher_msgs.srv import AttachLink, DetachLink
+from std_srvs.srv import SetBool
 
 def quat_conjugate(q):
     # q = [x,y,z,w]
@@ -47,12 +52,15 @@ def quat_to_axis_angle(q):
 class CartesianPoseFollower(Node):
     def __init__(self):
         super().__init__('cartesian_pose_follower')
-        self.pub = self.create_publisher(Twist, '/delta_twist_cmds', 10)
-        self.joint_pub = self.create_publisher(Float64MultiArray, '/delta_joint_cmds', 10)
-        
+        self.pub = self.create_publisher(TwistStamped, '/delta_twist_cmds', 10)
+        self.joint_pub = self.create_publisher(JointJog, '/delta_joint_cmds', 10)
+        self.create_subscription(JointState,'/joint_states',self.joint_state_cb,10)
+        self.base_joint_angle = None
+
         # Magnet control service clients
-        self.attach_cli = self.create_client(AttachLink, '/attach_link')
-        self.detach_cli = self.create_client(DetachLink, '/detach_link')
+        # self.attach_cli = self.create_client(AttachLink, '/attach_link')
+        # self.detach_cli = self.create_client(DetachLink, '/detach_link')
+        self.magnet_cli = self.create_client(SetBool, '/magnet')
 
         #create publisher to publish arm status
         self.status_pub = self.create_publisher(String,"/ur5/status",10)
@@ -61,10 +69,13 @@ class CartesianPoseFollower(Node):
         self.req_sub=self.create_subscription(String,"/ur5/request",self.request_cb,10)
 
         # Wait for services to be ready
-        while not self.attach_cli.wait_for_service(timeout_sec=1.0):
-            self.get_logger().warn('/attach_link service not available, waiting...')
-        while not self.detach_cli.wait_for_service(timeout_sec=1.0):
-            self.get_logger().warn('/detach_link service not available, waiting...')
+        # while not self.attach_cli.wait_for_service(timeout_sec=1.0):
+        #     self.get_logger().warn('/attach_link service not available, waiting...')
+        # while not self.detach_cli.wait_for_service(timeout_sec=1.0):
+        #     self.get_logger().warn('/detach_link service not available, waiting...')
+
+        while not self.magnet_cli.wait_for_service(timeout_sec=1.0):
+            self.get_logger().warn('/magnet service not available, waiting...')
 
         # TF buffer & listener to read ee pose relative to base
         self.tf_buffer = Buffer()
@@ -142,6 +153,9 @@ class CartesianPoseFollower(Node):
         msg.data = status
         self.status_pub.publish(msg)
 
+    # -------------------------------------------------------
+    # Request callback
+    # -------------------------------------------------------
     def request_cb(self, msg: String):
         req = msg.data.strip()
         self.last_req = req
@@ -156,6 +170,16 @@ class CartesianPoseFollower(Node):
 
         else:
             self.get_logger().warn(f"Unknown request: {req}")
+    
+    # -------------------------------------------------------
+    # Joint state callback to read base joint angle
+    # -------------------------------------------------------
+    def joint_state_cb(self, msg: JointState):
+        try:
+            idx = msg.name.index('shoulder_pan_joint')  # UR5 base joint
+            self.base_joint_angle = msg.position[idx]
+        except ValueError:
+            pass
 
     def wait_for_and_save_cart(self, max_total_time=5.0):
         """
@@ -218,7 +242,44 @@ class CartesianPoseFollower(Node):
         except Exception:
             return None, None
         
-        
+    def normalize_angle(self, angle):
+        return math.atan2(math.sin(angle), math.cos(angle))
+    
+    # -------------------------------------------------------
+    # Helper: rotate base to zero
+    # -------------------------------------------------------
+    def rotate_base_to_zero(self, tolerance_rad=0.01):
+        """
+        Rotates base joint until it reaches 0 radians.
+        Returns True when aligned.
+        """
+
+        if self.base_joint_angle is None:
+            self.get_logger().warn("Base joint angle not available yet.")
+            return False
+
+        error = self.normalize_angle(0.0 - self.base_joint_angle)
+
+        # If already aligned
+        if abs(error) < tolerance_rad:
+            self.get_logger().info("Base aligned to zero.")
+            return True
+
+        # Small proportional delta
+        k = 1.2  # gain
+        delta_angle = k * error
+
+        # Clamp step (safety)
+        max_step = 0.05  # rad per cycle
+        delta_angle = max(-max_step, min(max_step, delta_angle))
+
+        delta = Float64MultiArray()
+        delta.data = [delta_angle, 0.0, 0.0, 0.0, 0.0, 0.0]
+        self.joint_pub.publish(delta)
+
+        return False
+
+
     # -------------------------------------------------------
     # Helper: rotate base joint
     # -------------------------------------------------------
@@ -252,27 +313,25 @@ class CartesianPoseFollower(Node):
     # -------------------------------------------------------
     # Magnet control helpers
     # -------------------------------------------------------
-    def attach_object(self, object_name: str):
-        req = AttachLink.Request()
-        req.model1_name = object_name
-        req.link1_name = 'body'
-        req.model2_name = 'ur5'
-        req.link2_name = 'wrist_3_link'
+    def attach_object(self):
+        """
+        Turn ON electromagnet to pick object
+        """
+        req = SetBool.Request()
+        req.data = True   # Magnet ON
 
-        self.get_logger().info(f"Attaching object: {object_name}")
-        future = self.attach_cli.call_async(req)
-        # do not block; short sleep after caller will verify
+        self.get_logger().info("Magnet ON (attach)")
+        self.magnet_cli.call_async(req)
 
-    def detach_object(self, object_name: str):
-        req = DetachLink.Request()
-        req.model1_name = object_name
-        req.link1_name = 'body'
-        req.model2_name = 'ur5'
-        req.link2_name = 'wrist_3_link'
+    def detach_object(self):
+        """
+        Turn OFF electromagnet to drop object
+        """
+        req = SetBool.Request()
+        req.data = False  # Magnet OFF
 
-        self.get_logger().info(f"Detaching object: {object_name}")
-        future = self.detach_cli.call_async(req)
-        # do not block; short sleep after caller will verify
+        self.get_logger().info("Magnet OFF (detach)")
+        self.magnet_cli.call_async(req)
 
     # -------------------------------------------------------
     # Helpers to set goals
@@ -280,6 +339,24 @@ class CartesianPoseFollower(Node):
     def set_goal(self, pos: np.ndarray, quat: np.ndarray):
         self.current_goal = (pos, quat)
         self.last_goal_time = time.time()
+
+    # -------------------------------------------------------
+    # Publish twist helper
+    # -------------------------------------------------------
+    def publish_twist(self, v_cmd, w_cmd):
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = "base_link"
+
+        msg.twist.linear.x = float(v_cmd[0])
+        msg.twist.linear.y = float(v_cmd[1])
+        msg.twist.linear.z = float(v_cmd[2])
+
+        msg.twist.angular.x = float(w_cmd[0])
+        msg.twist.angular.y = float(w_cmd[1])
+        msg.twist.angular.z = float(w_cmd[2])
+
+        self.pub.publish(msg)
 
     # -------------------------------------------------------
     # Main control loop
@@ -291,7 +368,8 @@ class CartesianPoseFollower(Node):
                 self.get_logger().info('Idle: Waiting for Request')
                 self._last_idle_log = time.time()
             self.publish_status("IDLE")
-            self.pub.publish(Twist())
+            zero = np.zeros(3)
+            self.publish_twist(zero, zero)
             return
 
         if self.stage == "done":
@@ -421,6 +499,8 @@ class CartesianPoseFollower(Node):
                     if self.fruit_missing_counter >= self.fruit_missing_confirm_cycles:
                         self.get_logger().info("No more fruits detected. Fruit clearing complete.")
                         self.stage = "center"
+                        self.center_substage = "rotate_base"
+                        self.current_goal = None
                         return
                     else:
                         # wait more cycles; stay in wait_for_fruit
@@ -502,7 +582,7 @@ class CartesianPoseFollower(Node):
                 if self.stage == "picking":
                     self.get_logger().info("Reached can — checking distance for pickup.")
                     if dist < 0.10:
-                        self.attach_object("fertiliser_can")
+                        self.attach_object()
                         time.sleep(1.0)
                         # Now we have either freshly saved pose or an older saved_cart_pose.
                         # Proceed to lift in current tool pose and then later in placing use saved_cart_pose.
@@ -537,7 +617,7 @@ class CartesianPoseFollower(Node):
 
                 elif self.stage == "placing":
                     self.get_logger().info("Reached drop position — releasing fertiliser.")
-                    self.detach_object("fertiliser_can")
+                    self.detach_object()
                     time.sleep(1.0)
                     # After fertiliser placement, switch to fruit sequence
                     if(self.is_fertilizer_return):
@@ -546,10 +626,10 @@ class CartesianPoseFollower(Node):
                         self.stage="done"
                         return
                     self.get_logger().info("Fertiliser placed — switching to fruit sequence.")
-                    self.stage = "center"
+                    self.stage = "fruit_sequence"
                     self.publish_status("PLACED_FERTILIZER")
                     # initialize sub_stage and move to tray
-                    # self.sub_stage = 'goto_tray'
+                    self.sub_stage = 'goto_tray'
                     self.set_goal(self.tray_pos, self.tray_quat)
                     # reset counters
                     self.fruit_missing_counter = 0
@@ -573,7 +653,7 @@ class CartesianPoseFollower(Node):
                     self.get_logger().info("Reached fruit position — attempting attach.")
                     # ensure close enough
                     if dist < 0.10:
-                        self.attach_object("bad_fruit")
+                        self.attach_object()
                         time.sleep(1.0)
                         # after attach, lift by configured height in base frame
                         curr_pos, curr_quat = self.read_current_pose()
@@ -605,7 +685,7 @@ class CartesianPoseFollower(Node):
 
                 elif self.sub_stage == 'goto_dustbin':
                     self.get_logger().info("Reached dustbin — releasing fruit.")
-                    self.detach_object("bad_fruit")
+                    self.detach_object()
                     time.sleep(1.0)
                     # After detach, return to tray to look for next fruit
                     self.sub_stage = 'return_tray'
@@ -622,12 +702,22 @@ class CartesianPoseFollower(Node):
                     return
                 
             elif self.stage == "center":
-                # If goal not set yet, set it once
-                if self.current_goal is None or \
-                not np.allclose(self.current_goal[0], self.center_pos, atol=1e-6):
-                    self.get_logger().info("CENTER → commanding center pose")
-                    self.set_goal(self.center_pos, self.center_quat)
+
+                # Step 1: rotate base to zero
+                if self.center_substage == "rotate_base":
+                    aligned = self.rotate_base_to_zero()
+
+                    if aligned:
+                        self.get_logger().info("CENTER → Base aligned, moving to center pose")
+                        self.center_substage = "goto_center"
+                        self.set_goal(self.center_pos, self.center_quat)
                     return
+
+                # Step 2: move arm to center pose
+                elif self.center_substage == "goto_center":
+                    # Normal cartesian control will handle this
+                    pass
+
 
 
         # -------------------
@@ -645,15 +735,18 @@ class CartesianPoseFollower(Node):
         twist = Twist()
         twist.linear.x, twist.linear.y, twist.linear.z = v_cmd
         twist.angular.x, twist.angular.y, twist.angular.z = w_cmd
-        self.pub.publish(twist)
+        self.publish_twist(v_cmd, w_cmd)
+
 
     # -------------------------------------------------------
     # Stop node
     # -------------------------------------------------------
     def stop_and_finish(self):
-        self.get_logger().info('All goals processed — sending final stop and shutting down.')
-        self.pub.publish(Twist())
+        self.get_logger().info('All goals processed — sending final stop.')
+        zero = np.zeros(3)
+        self.publish_twist(zero, zero)
         rclpy.shutdown()
+
 
 
 def main(args=None):
@@ -663,7 +756,9 @@ def main(args=None):
         rclpy.spin(node)
     except KeyboardInterrupt:
         node.get_logger().info('Interrupted, stopping.')
-        node.pub.publish(Twist())
+        zero = np.zeros(3)
+        node.publish_twist(zero, zero)
+
     finally:
         if rclpy.ok():
             rclpy.shutdown()

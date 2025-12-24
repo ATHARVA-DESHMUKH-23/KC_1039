@@ -207,10 +207,10 @@ class aruco_tf(Node):
 
         ############ Topic SUBSCRIPTIONS ############
 
-        # self.color_cam_sub = self.create_subscription(Image, '/camera/camera/color/image_raw', self.colorimagecb, 10)
-        # self.depth_cam_sub = self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self.depthimagecb, 10)
-        self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
-        self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
+        self.color_cam_sub = self.create_subscription(Image, '/camera/camera/color/image_raw', self.colorimagecb, 10)
+        self.depth_cam_sub = self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self.depthimagecb, 10)
+        # self.color_cam_sub = self.create_subscription(Image, '/camera/image_raw', self.colorimagecb, 10)
+        # self.depth_cam_sub = self.create_subscription(Image, '/camera/depth/image_raw', self.depthimagecb, 10)
 
         self.request_sub = self.create_subscription(String, '/ur5/request', self.ur5_request_cb, 10)
         ############ Constructor VARIABLES/OBJECTS ############
