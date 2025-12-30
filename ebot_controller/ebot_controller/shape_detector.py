@@ -810,53 +810,53 @@ class LiDARShapeDetector(Node):
             return            
 
         # ==== TRIANGLE ====
-        for name, (px, py) in shapes.items():
-            if name.startswith("wall"):
-                continue
+        # for name, (px, py) in shapes.items():
+        #     if name.startswith("wall"):
+        #         continue
 
-            side = side_from_py(py)
-            opposite = (side == "pos" and wall_side == "neg") or \
-                       (side == "neg" and wall_side == "pos")
+        #     side = side_from_py(py)
+        #     opposite = (side == "pos" and wall_side == "neg") or \
+        #                (side == "neg" and wall_side == "pos")
 
-            if not opposite:
-                continue
+        #     if not opposite:
+        #         continue
 
-            # # ---- DOUBLE-TAP logic for square ----
-            # if name == "square":
-            #     if not self.square_flag:
-            #         # first detection → arm the flag
-            #         self.square_flag = True
-            #     else:
-            #         # second detection → check movement + report BAD_HEALTH
-            #         if self.movement_allowed():
-            #             coords = shape_world_positions.get(name, None)
-            #             plant_id= self.plant_id(side)
-            #             #self.schedule_delayed_publish("BAD_HEALTH")
-            #             self.delay_then(3.0, lambda pid=plant_id: self.report_detection("BAD_HEALTH",pid))
+        #     # # ---- DOUBLE-TAP logic for square ----
+        #     # if name == "square":
+        #     #     if not self.square_flag:
+        #     #         # first detection → arm the flag
+        #     #         self.square_flag = True
+        #     #     else:
+        #     #         # second detection → check movement + report BAD_HEALTH
+        #     #         if self.movement_allowed():
+        #     #             coords = shape_world_positions.get(name, None)
+        #     #             plant_id= self.plant_id(side)
+        #     #             #self.schedule_delayed_publish("BAD_HEALTH")
+        #     #             self.delay_then(3.0, lambda pid=plant_id: self.report_detection("BAD_HEALTH",pid))
                         
-            #         self.square_flag = False
-            #     continue
+        #     #         self.square_flag = False
+        #     #     continue
 
-            # ---- Triangle instantly valid ----
-            if name == "triangle":
-                if self.movement_allowed() and not self.pending_alignment:
-                    self.pending_alignment = True
-                    self.pause_detection = True
-                    #self.schedule_delayed_publish("FERTILIZER_REQUIRED")
+        #     # ---- Triangle instantly valid ----
+        #     if name == "triangle":
+        #         if self.movement_allowed() and not self.pending_alignment:
+        #             self.pending_alignment = True
+        #             self.pause_detection = True
+        #             #self.schedule_delayed_publish("FERTILIZER_REQUIRED")
                     
-                    # self.delay_then(5.0, lambda side=side: self.report_detection("FERTILIZER_REQUIRED",shape_side=side))
-                    sx, sy = shapes["triangle"]
-                    shape_odom_x, _ = self.shape_to_odom(sx, sy)
-                    target_x = shape_odom_x
-                    # pid = self.plant_id(side)
-                    # target_x = PLANT_NODES[pid][0] 
+        #             # self.delay_then(5.0, lambda side=side: self.report_detection("FERTILIZER_REQUIRED",shape_side=side))
+        #             sx, sy = shapes["triangle"]
+        #             shape_odom_x, _ = self.shape_to_odom(sx, sy)
+        #             target_x = shape_odom_x
+        #             # pid = self.plant_id(side)
+        #             # target_x = PLANT_NODES[pid][0] 
 
-                    self.wait_until_aligned(
-                        target_x,
-                        lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
-                    )
-                self.square_flag = False
-                continue
+        #             self.wait_until_aligned(
+        #                 target_x,
+        #                 lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
+        #             )
+        #         self.square_flag = False
+        #         continue
 
         # ==== PENTAGON VALIDATION ====
         if "pentagon" in shapes:

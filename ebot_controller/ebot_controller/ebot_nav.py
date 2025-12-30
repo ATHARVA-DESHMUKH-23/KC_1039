@@ -150,28 +150,28 @@ class EBotNavigator(Node):
         data = msg.data.strip()
 
         # DOCK_STATION message example: "DOCK_STATION,0.23,-2.37"
-        if data.upper().startswith("DOCK_STATION"):
-            self.dock_visit_count += 1
-            self.get_logger().info(f"Dock station detected ({data}) → stopping and requesting UR5 operation")
+        # if data.upper().startswith("DOCK_STATION"):
+        #     self.dock_visit_count += 1
+        #     self.get_logger().info(f"Dock station detected ({data}) → stopping and requesting UR5 operation")
 
-            # Stop robot until UR5 is done
-            self.waiting_for_fertilizer = True
-            self.waiting_for_return = False
-            self.stop_until = None  # override any short pause
+        #     # Stop robot until UR5 is done
+        #     self.waiting_for_fertilizer = True
+        #     self.waiting_for_return = False
+        #     self.stop_until = None  # override any short pause
 
-            # --- Publish request to start UR5 arm sequence ---
-            req = String()
-            if self.dock_visit_count == 1:
-                req.data = "REQUEST_FERTILIZER"
-                self.get_logger().info("Requesting fertilizer delivery")
+        #     # --- Publish request to start UR5 arm sequence ---
+        #     req = String()
+        #     if self.dock_visit_count == 1:
+        #         req.data = "REQUEST_FERTILIZER"
+        #         self.get_logger().info("Requesting fertilizer delivery")
 
-            else:
-                req.data = "REQUEST_FERTILIZER_RETURN"
-                self.waiting_for_return = True
-                self.get_logger().info("Requesting fertilizer return")
+        #     else:
+        #         req.data = "REQUEST_FERTILIZER_RETURN"
+        #         self.waiting_for_return = True
+        #         self.get_logger().info("Requesting fertilizer return")
 
-            self.ur5_request_pub.publish(req)
-            return
+        #     self.ur5_request_pub.publish(req)
+        #     return
 
         # other detections → normal 2s pause
         self.get_logger().info(f"Received detection: {data} → pausing nav for 2s")
