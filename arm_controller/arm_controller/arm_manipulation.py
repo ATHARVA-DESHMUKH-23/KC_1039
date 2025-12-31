@@ -89,8 +89,8 @@ class CartesianPoseFollower(Node):
         self.Kp_rot = 1.5    # (rad/s per rad of orientation error)
 
         # Limits
-        self.v_max = 0.2     # m/s
-        self.w_max = 0.8     # rad/s
+        self.v_max = 0.04
+        self.w_max = 0.25
 
         # Termination thresholds
         self.pos_tol = 0.007  # meters
@@ -260,41 +260,53 @@ class CartesianPoseFollower(Node):
 
         error = self.normalize_angle(0.0 - self.base_joint_angle)
 
-        # If already aligned
+        # Already aligned
         if abs(error) < tolerance_rad:
             self.get_logger().info("Base aligned to zero.")
+            # Explicit STOP
+            msg = JointJog()
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.joint_names = ['shoulder_pan_joint']
+            msg.velocities = [0.0]
+            self.joint_pub.publish(msg)
             return True
 
-        # Small proportional delta
-        k = 1.2  # gain
+        # Proportional control on angle → velocity
+        k = 1.2
         delta_angle = k * error
 
-        # Clamp step (safety)
-        max_step = 0.05  # rad per cycle
-        delta_angle = max(-max_step, min(max_step, delta_angle))
+        # Convert angle → velocity
+        vel = delta_angle / self.timer_period   # rad/s
 
-        delta = Float64MultiArray()
-        delta.data = [delta_angle, 0.0, 0.0, 0.0, 0.0, 0.0]
-        self.joint_pub.publish(delta)
+        # Clamp velocity (hardware-safe)
+        max_vel = 0.25  # rad/s
+        vel = max(-max_vel, min(max_vel, vel))
 
+        msg = JointJog()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.joint_names = ['shoulder_pan_joint']
+        msg.velocities = [vel]
+        msg.duration = Duration(sec=0, nanosec=0)
+
+        self.joint_pub.publish(msg)
         return False
 
 
     # -------------------------------------------------------
     # Helper: rotate base joint
     # -------------------------------------------------------
-    def rotate_base_joint(self, angle_deg=90.0, step_size=1.0):
-        self.get_logger().info(f'Rotating base joint by {angle_deg} degrees (anticlockwise)...')
-        delta = Float64MultiArray()
-        sign = 1.0 if angle_deg > 0 else -1.0
-        steps = int(abs(angle_deg) / step_size)
-        delta_step = [sign * 1.5, 0.0, 0.0, 0.0, 0.0, 0.0]  # only base joint
+    # def rotate_base_joint(self, angle_deg=90.0, step_size=1.0):
+    #     self.get_logger().info(f'Rotating base joint by {angle_deg} degrees (anticlockwise)...')
+    #     delta = Float64MultiArray()
+    #     sign = 1.0 if angle_deg > 0 else -1.0
+    #     steps = int(abs(angle_deg) / step_size)
+    #     delta_step = [sign * 1.5, 0.0, 0.0, 0.0, 0.0, 0.0]  # only base joint
 
-        for _ in range(steps):
-            delta.data = delta_step
-            self.joint_pub.publish(delta)
-            time.sleep(0.05)  # smooth movement
-        self.get_logger().info('Base rotation complete.')
+    #     for _ in range(steps):
+    #         delta.data = delta_step
+    #         self.joint_pub.publish(delta)
+    #         time.sleep(0.05)  # smooth movement
+    #     self.get_logger().info('Base rotation complete.')
 
     # -------------------------------------------------------
     # TF Pose Reader
