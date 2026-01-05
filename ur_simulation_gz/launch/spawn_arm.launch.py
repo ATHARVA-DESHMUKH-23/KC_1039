@@ -2,19 +2,15 @@
 
 """
 UR5 launch file for eyantra warehouse world with sequential loading
+(UR5 visually mounted on ebot using static TF)
 """
 
 import os
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
-    IncludeLaunchDescription,
-    SetEnvironmentVariable,
-    AppendEnvironmentVariable,
     TimerAction,
 )
-from launch.conditions import IfCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (
     Command,
     FindExecutable,
@@ -23,10 +19,10 @@ from launch.substitutions import (
 )
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
-from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description():
+
     # Arguments
     declared_arguments = []
     declared_arguments.append(
@@ -37,14 +33,13 @@ def generate_launch_description():
         )
     )
 
-    # Get configurations
     ur_type = LaunchConfiguration("ur_type")
 
     # Package paths
     ur_description_package = FindPackageShare("ur_description")
     ur_simulation_gz_package = FindPackageShare("ur_simulation_gz")
 
-    # Robot description with UR5 prefix
+    # Robot description
     robot_description_content = Command([
         PathJoinSubstitution([FindExecutable(name="xacro")]),
         " ",
@@ -54,43 +49,38 @@ def generate_launch_description():
         " ",
         "ur_type:=", ur_type,
         " ",
-        # "prefix:=ur5_",  # Add prefix for TF frames
-        " ",
         "sim_ignition:=true",
         " ",
         "use_fake_hardware:=true",
         " ",
         "fake_sensor_commands:=false",
         " ",
-        "initial_positions_file:=", PathJoinSubstitution([ur_description_package, "config", "initial_positions.yaml"]),
+        "initial_positions_file:=",
+        PathJoinSubstitution([ur_description_package, "config", "initial_positions.yaml"]),
         " ",
-        "simulation_controllers:=", PathJoinSubstitution([ur_simulation_gz_package, "config", "ur_controllers.yaml"]),
+        "simulation_controllers:=",
+        PathJoinSubstitution([ur_simulation_gz_package, "config", "ur_controllers.yaml"]),
     ])
 
     robot_description = {"robot_description": robot_description_content}
 
-    # Step 2: Robot state publisher with ur5 namespace (3s - wait for world to load)
+    # Robot state publisher
     robot_state_publisher_node = TimerAction(
         period=3.0,
         actions=[
             Node(
                 package="robot_state_publisher",
                 executable="robot_state_publisher",
-                name="robot_state_publisher",
-                # namespace="ur5",  # Add namespace
                 output="both",
                 parameters=[
                     robot_description,
-                    {
-                        "use_sim_time": True,
-                        # "frame_prefix": "ur5_"  # Add frame prefix
-                    }
+                    {"use_sim_time": True}
                 ],
             )
         ]
     )
 
-    # Step 3: Bridge for essential topics (4s - after robot state publisher)
+    # Bridge
     bridge = TimerAction(
         period=5.0,
         actions=[
@@ -98,9 +88,7 @@ def generate_launch_description():
                 package="ros_gz_bridge",
                 executable="parameter_bridge",
                 name="ur5_gz_bridge",
-                # namespace="ur5",  # Add namespace for bridge
                 arguments=[
-                    # "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
                     "/camera/image@sensor_msgs/msg/Image@ignition.msgs.Image",
                     "/camera/depth_image@sensor_msgs/msg/Image@ignition.msgs.Image",
                     "/camera/camera_info@sensor_msgs/msg/CameraInfo@ignition.msgs.CameraInfo",
@@ -110,17 +98,16 @@ def generate_launch_description():
                 remappings=[
                     ("/camera/image", "/camera/image_raw"),
                     ("/camera/depth_image", "/camera/depth/image_raw"),
-                    ("/camera/camera_info", "/camera/camera_info"),
                     ("/camera/points", "/camera/depth/points"),
                     ("/force_torque", "/force_torque_sensor/wrench"),
                 ],
-                output="screen",
                 parameters=[{"use_sim_time": True}],
+                output="screen",
             )
         ]
     )
 
-    # Step 4: Spawn robot (5s - after bridge is ready)
+    # Spawn UR5
     spawn_robot_delayed = TimerAction(
         period=6.0,
         actions=[
@@ -131,7 +118,7 @@ def generate_launch_description():
                 output="screen",
                 arguments=[
                     "-name", "ur5",
-                    "-topic", "robot_description",  # Use namespaced topic
+                    "-topic", "robot_description",
                     "-x", "1.18",
                     "-y", "-1.96",
                     "-z", "0.59",
@@ -144,7 +131,7 @@ def generate_launch_description():
         ]
     )
 
-    # Step 5: Load joint state broadcaster with namespace (8s)
+    # Joint state broadcaster
     joint_state_broadcaster_spawner = TimerAction(
         period=8.0,
         actions=[
@@ -152,8 +139,8 @@ def generate_launch_description():
                 package="controller_manager",
                 executable="spawner",
                 arguments=[
-                    "joint_state_broadcaster", 
-                    "--controller-manager", "/controller_manager"  # Namespaced controller manager
+                    "joint_state_broadcaster",
+                    "--controller-manager", "/controller_manager"
                 ],
                 parameters=[{"use_sim_time": True}],
                 output="screen",
@@ -161,7 +148,7 @@ def generate_launch_description():
         ]
     )
 
-    # Step 6: Load forward velocity controller with namespace (10s)
+    # Forward velocity controller
     forward_velocity_controller_spawner = TimerAction(
         period=12.0,
         actions=[
@@ -169,8 +156,8 @@ def generate_launch_description():
                 package="controller_manager",
                 executable="spawner",
                 arguments=[
-                    "forward_velocity_controller", 
-                    "--controller-manager", "/controller_manager"  # Namespaced controller manager
+                    "forward_velocity_controller",
+                    "--controller-manager", "/controller_manager"
                 ],
                 parameters=[{"use_sim_time": True}],
                 output="screen",
@@ -178,58 +165,77 @@ def generate_launch_description():
         ]
     )
 
-    # Step 7: Camera info relay with namespace (11s)
+    # Camera info relay
     camera_info_relay = TimerAction(
         period=15.0,
         actions=[
             Node(
-                package='topic_tools',
-                executable='relay',
-                name='camera_info_relay',
-                # namespace='ur5',
-                arguments=['/camera/camera_info', '/camera/depth/camera_info'],
-                output='screen',
+                package="topic_tools",
+                executable="relay",
+                arguments=["/camera/camera_info", "/camera/depth/camera_info"],
                 parameters=[{"use_sim_time": True}],
+                output="screen",
             )
         ]
     )
 
-    # Step 8: Cartesian servo node with namespace (12s)
+    # Cartesian servo
     twist_servo_node = TimerAction(
         period=17.0,
         actions=[
             Node(
-                package='ur_simulation_gz',
-                executable='twist_servo_cal.py',
-                name='cartesian_servo_node',
-                # namespace='ur5',
-                output='screen',
+                package="ur_simulation_gz",
+                executable="twist_servo_cal.py",
+                name="cartesian_servo_node",
                 parameters=[{"use_sim_time": True}],
+                output="screen",
             )
         ]
     )
+
+    # Random fruits
     random_fruits_spawner = TimerAction(
         period=20.0,
         actions=[
             Node(
                 package="ur_description",
                 executable="random_fruits_spawner.py",
-                name="random_fruits_spawner",
                 output="screen",
                 parameters=[{"use_sim_time": True}],
             )
         ]
     )
 
+    # 🔥 NEW: Static TF to "mount" UR5 on ebot (VISUAL HACK)
+    ur5_mount_tf = TimerAction(
+        period=7.0,
+        actions=[
+            Node(
+                package="tf2_ros",
+                executable="static_transform_publisher",
+                name="ur5_mount_tf",
+                arguments=[
+                    "0.0", "0.0", "0.45",   # xyz (adjust height if needed)
+                    "0.0", "0.0", "0.0",    # rpy
+                    "ebot_base",
+                    "base_link"
+                ],
+                parameters=[{"use_sim_time": True}],
+                output="screen",
+            )
+        ]
+    )
+
     return LaunchDescription(
         declared_arguments + [
-            robot_state_publisher_node,      # 3s - Robot description
-            bridge,                          # 4s - Communication bridge
-            spawn_robot_delayed,             # 5s - Spawn robot
-            joint_state_broadcaster_spawner, # 8s - Basic controller
-            forward_velocity_controller_spawner, # 10s - Motion controller
-            camera_info_relay,               # 11s - Camera setup
-            twist_servo_node,                # 12s - Advanced control
-            random_fruits_spawner,          # 20s - Spawn random fruits
+            robot_state_publisher_node,
+            bridge,
+            spawn_robot_delayed,
+            ur5_mount_tf,                 # 👈 THIS is the key line
+            joint_state_broadcaster_spawner,
+            forward_velocity_controller_spawner,
+            camera_info_relay,
+            twist_servo_node,
+            random_fruits_spawner,
         ]
     )

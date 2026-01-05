@@ -6,7 +6,7 @@ find_package(ament_cmake_python REQUIRED)
 find_package(rclpy REQUIRED)
 
 install(
-  DIRECTORY config  meshes rviz urdf test scripts
+  DIRECTORY launch config  meshes rviz urdf test scripts
   DESTINATION share/${PROJECT_NAME}
 )
 
