@@ -152,7 +152,7 @@
 </link>
 
 <joint name="BC_FRONT_J" type="fixed">
-  <origin xyz="0.20 0.1 -0.0345"/>
+  <origin xyz="0.20 0.1 -0.0300"/>
   <parent link="ebot_base"/>
   <child link="BC_FRONT"/>
 </joint>
@@ -173,7 +173,7 @@
 </link>
 
 <joint name="BC_BACK_J" type="fixed">
-  <origin xyz="-0.19 0.1 -0.0345"/>
+  <origin xyz="-0.19 0.1 -0.0300"/>
   <parent link="ebot_base"/>
   <child link="BC_BACK"/>
 </joint>
@@ -194,7 +194,7 @@
 </link>
 
 <joint name="BC_LEFT_J" type="fixed">
-  <origin xyz="0.20 -0.1 -0.0345"/>
+  <origin xyz="0.20 -0.1 -0.0300"/>
   <parent link="ebot_base"/>
   <child link="BC_LEFT"/>
 </joint>
@@ -215,7 +215,7 @@
 </link>
 
 <joint name="BC_RIGHT_J" type="fixed">
-  <origin xyz="-0.19 -0.1 -0.0345"/>
+  <origin xyz="-0.19 -0.1 -0.0300"/>
   <parent link="ebot_base"/>
   <child link="BC_RIGHT"/>
 </joint>
