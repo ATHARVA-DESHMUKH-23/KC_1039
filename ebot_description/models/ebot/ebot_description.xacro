@@ -1,85 +1,82 @@
 <?xml version="1.0"?>
-<!--  
-*****************************************************************************************
-*  Filename:           ebot.gazebo
-*  Description:        Gazebo Plugins (primitive visuals, no meshes)
-*  Modified by:        widened base further (0.50 m)
-*  Author:             e-Yantra Team
-*****************************************************************************************
--->
 <robot name="ebot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
   <xacro:include filename="$(find ebot_description)/models/ebot/ebot.gazebo" />
 
-  <!-- macros for calculating inertia -->
-
+  <!-- ===================== -->
+  <!-- PROPERTIES -->
+  <!-- ===================== -->
   <xacro:property name="base_mass" value="46.034" />
   <xacro:property name="wheel_mass" value="2.637" />
-  
+
+  <!-- ===================== -->
+  <!-- INERTIA MACROS -->
+  <!-- ===================== -->
   <xacro:macro name="box_inertia" params="b_mass b_x b_y b_z">
     <mass value="${b_mass}" />
-    <inertia ixx="${b_mass*(b_y*b_y+b_z*b_z)/12}" ixy="0" ixz="0"
-      iyy="${b_mass*(b_x*b_x+b_z*b_z)/12}" iyz="0"
-      izz="${b_mass*(b_x*b_x+b_y*b_y)/12}" />
+    <inertia ixx="${b_mass*(b_y*b_y+b_z*b_z)/12}"
+             iyy="${b_mass*(b_x*b_x+b_z*b_z)/12}"
+             izz="${b_mass*(b_x*b_x+b_y*b_y)/12}"
+             ixy="0" ixz="0" iyz="0"/>
   </xacro:macro>
 
   <xacro:macro name="cylinder_inertia" params="c_mass r l">
     <mass value="${c_mass}" />
-    <inertia ixx="${c_mass*(3*r*r+l*l)/12}" ixy="0" ixz="0"
-      iyy="${c_mass*(r*r)/2}" iyz="0"
-      izz="${c_mass*(3*r*r+l*l)/12}" />
+    <inertia ixx="${c_mass*(3*r*r+l*l)/12}"
+             iyy="${c_mass*(r*r)/2}"
+             izz="${c_mass*(3*r*r+l*l)/12}"
+             ixy="0" ixz="0" iyz="0"/>
   </xacro:macro>
 
-  <!-- base -->
+  <!-- ===================== -->
+  <!-- BASE -->
+  <!-- ===================== -->
   <link name="ebot_base_link"/>
 
-  <joint name="base_footprint_joint" type="fixed">
-    <parent link="ebot_base_link" />
-    <child link="base_footprint" />
-    <origin xyz="0 0 0" rpy="0 0 0" />
-  </joint>
   <link name="base_footprint"/>
-
-  <joint name="base_link_ebot_base_joint" type="fixed">
-    <parent link="ebot_base_link" />
-    <child link="ebot_base" />
-    <origin xyz="0 0 0" rpy="0 0 0" />
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="ebot_base_link"/>
+    <child link="base_footprint"/>
   </joint>
 
   <link name="ebot_base">
     <inertial>
-      <origin xyz="0 0 0.12" rpy="0 0 0" />
-      <xacro:box_inertia b_mass="${base_mass}" b_x="0.585" b_y="0.50" b_z="0.25" />
+      <origin xyz="0 0 0.12"/>
+      <xacro:box_inertia b_mass="${base_mass}" b_x="0.585" b_y="0.50" b_z="0.25"/>
     </inertial>
     <visual>
-      <origin xyz="0 0 0.07" rpy="0 0 0" />
+      <origin xyz="0 0 0.07"/>
       <geometry>
-        <box size="0.510 0.30 0.10" />
+        <box size="0.510 0.30 0.10"/>
       </geometry>
-      <material name="ebot_base_gray">
-        <color rgba="0.5 0.5 0.5 0.8" />
+      <material name="gray">
+        <color rgba="0.5 0.5 0.5 0.8"/>
       </material>
     </visual>
     <collision>
-      <origin xyz="0 0 0.12" rpy="0 0 0" />
+      <origin xyz="0 0 0.12"/>
       <geometry>
-        <box size="0.585 0.50 0.25" />
+        <box size="0.585 0.50 0.25"/>
       </geometry>
     </collision>
   </link>
 
-  <!-- wheels -->
-  <xacro:property name="wheel_inertia">
-    <xacro:cylinder_inertia c_mass="${wheel_mass}" r="0.1" l="0.05" />
-  </xacro:property>
+  <joint name="base_link_joint" type="fixed">
+    <parent link="ebot_base_link"/>
+    <child link="ebot_base"/>
+  </joint>
 
-  <!-- front right wheel -->
+  <!-- ===================== -->
+  <!-- DRIVE WHEELS -->
+  <!-- ===================== -->
+
+  <!-- Front Right -->
   <link name="FWR">
     <inertial>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
       <xacro:cylinder_inertia c_mass="${wheel_mass}" r="0.08" l="0.05"/>
     </inertial>
     <visual>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
+      <origin rpy="1.5708 0 0"/>
       <geometry>
         <cylinder length="0.05" radius="0.08"/>
       </geometry>
@@ -88,7 +85,7 @@
       </material>
     </visual>
     <collision>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
+      <origin rpy="1.5708 0 0"/>
       <geometry>
         <cylinder length="0.05" radius="0.08"/>
       </geometry>
@@ -96,29 +93,28 @@
   </link>
 
   <joint name="FWRJ" type="continuous">
-    <origin xyz="0.0 -0.20 0.045" rpy="0 0 0"/>
+    <origin xyz="0 -0.20 0.045"/>
     <parent link="ebot_base"/>
     <child link="FWR"/>
     <axis xyz="0 -1 0"/>
   </joint>
 
-  <!-- front left wheel -->
+  <!-- Front Left -->
   <link name="FWL">
     <inertial>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
-      <xacro:insert_block name="wheel_inertia"/>
+      <xacro:cylinder_inertia c_mass="${wheel_mass}" r="0.08" l="0.05"/>
     </inertial>
     <visual>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
+      <origin rpy="1.5708 0 0"/>
       <geometry>
         <cylinder length="0.05" radius="0.08"/>
       </geometry>
-      <material name="wheel_black">
-        <color rgba="0 0 0 1"/>
+     <material name="wheel_black">
+        <color rgba="0.02 0.02 0.02 1.0"/>
       </material>
     </visual>
     <collision>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
+      <origin rpy="1.5708 0 0"/>
       <geometry>
         <cylinder length="0.05" radius="0.08"/>
       </geometry>
@@ -126,147 +122,142 @@
   </link>
 
   <joint name="FWLJ" type="continuous">
-    <origin xyz="0.0 0.20 0.045" rpy="0 0 0"/>
+    <origin xyz="0 0.20 0.045"/>
     <parent link="ebot_base"/>
     <child link="FWL"/>
     <axis xyz="0 1 0"/>
   </joint>
 
   <!-- ===================== -->
-  <!-- FRONT SMALL TABLE WHEELS -->
+  <!-- OMNI CASTERS (SWIVEL + ROLL) -->
   <!-- ===================== -->
 
-  <!-- front caster right -->
-  <link name="FWC_R">
-    <visual>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.01"/>
-      </geometry>
-      <material name="wheel_black"/>
-    </visual>
-    <collision>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.005"/>
-      </geometry>
-    </collision>
-  </link>
+  <!-- ===================== -->
+<!-- BALL CASTERS (4-DIRECTION SUPPORT) -->
+<!-- ===================== -->
 
-  <joint name="FWC_R_J" type="fixed">
-    <origin xyz="0.25 -0.18 0.01" rpy="0 0 0"/>
-    <parent link="ebot_base"/>
-    <child link="FWC_R"/>
-  </joint>
+<!-- FRONT ball caster -->
+<link name="BC_FRONT">
+  <visual>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+    <material name="wheel_black"/>
+  </visual>
+  <collision>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+  </collision>
+</link>
 
-  <!-- front caster left -->
-  <link name="FWC_L">
-    <visual>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.01"/>
-      </geometry>
-      <material name="wheel_black"/>
-    </visual>
-    <collision>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.005"/>
-      </geometry>
-    </collision>
-  </link>
+<joint name="BC_FRONT_J" type="fixed">
+  <origin xyz="0.20 0.1 -0.0345"/>
+  <parent link="ebot_base"/>
+  <child link="BC_FRONT"/>
+</joint>
 
-  <joint name="FWC_L_J" type="fixed">
-    <origin xyz="0.25 0.18 0.01" rpy="0 0 0"/>
-    <parent link="ebot_base"/>
-    <child link="FWC_L"/>
-  </joint>
+<!-- BACK ball caster -->
+<link name="BC_BACK">
+  <visual>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+    <material name="wheel_black"/>
+  </visual>
+  <collision>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+  </collision>
+</link>
+
+<joint name="BC_BACK_J" type="fixed">
+  <origin xyz="-0.19 0.1 -0.0345"/>
+  <parent link="ebot_base"/>
+  <child link="BC_BACK"/>
+</joint>
+
+<!-- LEFT ball caster -->
+<link name="BC_LEFT">
+  <visual>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+    <material name="wheel_black"/>
+  </visual>
+  <collision>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+  </collision>
+</link>
+
+<joint name="BC_LEFT_J" type="fixed">
+  <origin xyz="0.20 -0.1 -0.0345"/>
+  <parent link="ebot_base"/>
+  <child link="BC_LEFT"/>
+</joint>
+
+<!-- RIGHT ball caster -->
+<link name="BC_RIGHT">
+  <visual>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+    <material name="wheel_black"/>
+  </visual>
+  <collision>
+    <geometry>
+      <sphere radius="0.015"/>
+    </geometry>
+  </collision>
+</link>
+
+<joint name="BC_RIGHT_J" type="fixed">
+  <origin xyz="-0.19 -0.1 -0.0345"/>
+  <parent link="ebot_base"/>
+  <child link="BC_RIGHT"/>
+</joint>
 
   <!-- ===================== -->
-  <!-- REAR SMALL TABLE WHEELS -->
+  <!-- SENSORS -->
   <!-- ===================== -->
 
-  <!-- rear caster right -->
-  <link name="RWC_R">
-    <visual>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.01"/>
-      </geometry>
-      <material name="wheel_black"/>
-    </visual>
-    <collision>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.005"/>
-      </geometry>
-    </collision>
-  </link>
-
-  <joint name="RWC_R_J" type="fixed">
-    <origin xyz="-0.2 -0.14 0.01" rpy="0 0 0"/>
-    <parent link="ebot_base"/>
-    <child link="RWC_R"/>
-  </joint>
-
-  <!-- rear caster left -->
-  <link name="RWC_L">
-    <visual>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.02"/>
-      </geometry>
-      <material name="wheel_black"/>
-    </visual>
-    <collision>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-      <geometry>
-        <cylinder length="0.01" radius="0.02"/>
-      </geometry>
-    </collision>
-  </link>
-
-  <joint name="RWC_L_J" type="fixed">
-    <origin xyz="-0.2 0.14 0.01" rpy="0 0 0"/>
-    <parent link="ebot_base"/>
-    <child link="RWC_L"/>
-  </joint>
-
-  <!-- LIDAR -->
   <link name="laser">
     <visual>
       <geometry>
-        <cylinder length="0.040" radius="0.030" />
+        <cylinder length="0.04" radius="0.03"/>
       </geometry>
-      <material name="lidar_black">
-        <color rgba="0.1 0.1 0.1 1.0" />
+            <material name="wheel_black">
+        <color rgba="0.02 0.02 0.02 1.0"/>
       </material>
     </visual>
   </link>
 
-  <joint name="rplidar_joint" type="fixed">
-    <origin xyz="0.255540836099039 0 0.18"
-            rpy="0 0 0.00679706827344463" />
-    <parent link="ebot_base" />
-    <child link="laser" />
+  <joint name="lidar_joint" type="fixed">
+    <origin xyz="0.2055 0 0.15"/>
+    <parent link="ebot_base"/>
+    <child link="laser"/>
   </joint>
 
-  <!-- IMU -->
   <link name="imu_link">
     <visual>
       <geometry>
-        <box size="0.02 0.015 0.008" />
+        <box size="0.10 0.015 0.008"/>
       </geometry>
-      <material name="imu_gray">
-        <color rgba="0.4 0.4 0.4 1.0" />
+            <material name="wheel_black">
+        <color rgba="0.02 0.02 0.02 1.0"/>
       </material>
     </visual>
   </link>
 
-  <joint name="imujoint" type="fixed">
-    <origin xyz="0 0 0.1" rpy="0 0 0" />
-    <parent link="ebot_base" />
-    <child link="imu_link" />
+  <joint name="imu_joint" type="fixed">
+    <origin xyz="0 0 0.1"/>
+    <parent link="ebot_base"/>
+    <child link="imu_link"/>
   </joint>
 
 </robot>
+
+
