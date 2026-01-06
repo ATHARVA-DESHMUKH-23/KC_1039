@@ -677,7 +677,11 @@ class LiDARShapeDetector(Node):
                 shape = "wall"
             elif len(approx) == 6 :  
                 if 35 < w < 55 and 25 < h < 40 and 400 < area < 750: 
-                    if any(50.0 <= a <= 70.0 for a in angs) and any(110.0 <= a <= 130.0 for a in angs):
+                    acute_cnt  = sum(1 for a in angs if 45 <= a <= 70)
+                    obtuse_cnt = sum(1 for a in angs if 120 <= a <= 140)
+
+                    if acute_cnt >= 2 and obtuse_cnt >= 1:
+                        
                         print("[Triangle:]"
                             f"poly verts={len(approx)} "
                             f"w={w} h={h} area={area:.1f} "
@@ -685,44 +689,13 @@ class LiDARShapeDetector(Node):
                             f"orient={orient:.1f} degs={angs}"
                         )
                         shape = "triangle" 
-            elif len(approx) == 8 and 35 < w < 45 and h < 45:
-                shape = "square" 
-            elif len(approx) == 7: 
-                # print("pentagon:",w,h,area,x,y) 
-                shape = "pentagon"
-            # triangle: check vertex count (3), shape sizes and angle distribution
-            # triangles should have 3 vertices and their internal angles sum ~180.
-            # We use angle-based checks to be more robust: expect three angles, none nearly 0,
-            # and mean angle ~60 deg (but can vary); check min/max to be within reasonable range.
-            # elif len(approx) == 3:
-            #     # angle heuristic — tune thresholds according to your data
-            #     if (len(angs) == 3 and
-            #         all(10.0 < a < 150.0 for a in angs) and   # no degenerate angles
-            #         30.0 < ang_mean < 80.0):                  # mean angle roughly in triangle range
-            #         shape = "triangle"
-
-            # # square/rectangle: poly with 4 vertices but not "wall". Use angle ~90 deg check
-            # elif len(approx) == 4:
-            #     # internal angles should be near 90 deg for rectangle/square
-            #     if len(angs) == 4 and all(60.0 < a < 120.0 for a in angs):
-            #         # extra size filter to avoid calling it a square for tiny quads
-            #         if 20 < w < 80 and h < 45:
-            #             shape = "square"
-
-            # # pentagon: 5 vertices; typical internal angle ~108 deg (regular pentagon)
-            # elif len(approx) == 5:
-            #     if len(angs) == 5 and all(60.0 < a < 160.0 for a in angs):
-            #         # check mean close to 108±30 (tunable)
-            #         if 80.0 < ang_mean < 140.0:
-            #             shape = "pentagon"
-
-            # # fallback: your previous condition for 6/7/8 vertices (you used weird counts earlier)
-            # elif len(approx) == 6:
-            #     # you previously printed "triangle" when len==6 — that looked odd.
-            #     # If you have a specific mapping, test angles here similarly.
-            #     pass
-
-            # store
+            # elif len(approx) == 8 and 35 < w < 45 and h < 45:
+            #     shape = "square" 
+            # elif len(approx) == 7: 
+            #     # print("pentagon:",w,h,area,x,y) 
+            #     shape = "pentagon"
+                
+            # Store shape with unique keys if needed
             if shape == "unknown":
                 key = f"unknown{unknown_id}"
                 unknown_id += 1
@@ -780,46 +753,46 @@ class LiDARShapeDetector(Node):
             wall_side = "pos"
         
         # ==== SQUARE using walls====
-        if(wall_pos_count == 2 and wall_neg_count == 1):
-            if self.movement_allowed() and not self.pending_alignment:
-                self.pending_alignment = True
-                self.pause_detection = True
-                # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="pos")) 
-                pid = self.plant_id("pos")
-                target_x = PLANT_NODES[pid][0] 
+        # if(wall_pos_count == 2 and wall_neg_count == 1):
+        #     if self.movement_allowed() and not self.pending_alignment:
+        #         self.pending_alignment = True
+        #         self.pause_detection = True
+        #         # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="pos")) 
+        #         pid = self.plant_id("pos")
+        #         target_x = PLANT_NODES[pid][0] 
 
-                self.wait_until_aligned(
-                    target_x,
-                    lambda : self._finalize_detection("BAD_HEALTH", "pos")
-                )
+        #         self.wait_until_aligned(
+        #             target_x,
+        #             lambda : self._finalize_detection("BAD_HEALTH", "pos")
+        #         )
 
-            return
+        #     return
         
-        if(wall_neg_count == 2 and wall_pos_count == 1):
-            if self.movement_allowed() and not self.pending_alignment:
-                self.pending_alignment = True
-                self.pause_detection = True
-                # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="neg"))
-                pid = self.plant_id("neg")
-                target_x = PLANT_NODES[pid][0] 
+        # if(wall_neg_count == 2 and wall_pos_count == 1):
+        #     if self.movement_allowed() and not self.pending_alignment:
+        #         self.pending_alignment = True
+        #         self.pause_detection = True
+        #         # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="neg"))
+        #         pid = self.plant_id("neg")
+        #         target_x = PLANT_NODES[pid][0] 
 
-                self.wait_until_aligned(
-                    target_x,
-                    lambda : self._finalize_detection("BAD_HEALTH", "neg")
-                )
-            return            
+        #         self.wait_until_aligned(
+        #             target_x,
+        #             lambda : self._finalize_detection("BAD_HEALTH", "neg")
+        #         )
+        #     return            
 
         # ==== TRIANGLE ====
-        # for name, (px, py) in shapes.items():
-        #     if name.startswith("wall"):
-        #         continue
+        for name, (px, py) in shapes.items():
+            if name.startswith("wall"):
+                continue
 
-        #     side = side_from_py(py)
-        #     opposite = (side == "pos" and wall_side == "neg") or \
-        #                (side == "neg" and wall_side == "pos")
+            side = side_from_py(py)
+            opposite = (side == "pos" and wall_side == "neg") or \
+                       (side == "neg" and wall_side == "pos")
 
-        #     if not opposite:
-        #         continue
+            if not opposite:
+                continue
 
         #     # # ---- DOUBLE-TAP logic for square ----
         #     # if name == "square":
@@ -837,26 +810,26 @@ class LiDARShapeDetector(Node):
         #     #         self.square_flag = False
         #     #     continue
 
-        #     # ---- Triangle instantly valid ----
-        #     if name == "triangle":
-        #         if self.movement_allowed() and not self.pending_alignment:
-        #             self.pending_alignment = True
-        #             self.pause_detection = True
-        #             #self.schedule_delayed_publish("FERTILIZER_REQUIRED")
+            # ---- Triangle instantly valid ----
+            if name == "triangle":
+                if self.movement_allowed() and not self.pending_alignment:
+                    self.pending_alignment = True
+                    self.pause_detection = True
+                    #self.schedule_delayed_publish("FERTILIZER_REQUIRED")
                     
-        #             # self.delay_then(5.0, lambda side=side: self.report_detection("FERTILIZER_REQUIRED",shape_side=side))
-        #             sx, sy = shapes["triangle"]
-        #             shape_odom_x, _ = self.shape_to_odom(sx, sy)
-        #             target_x = shape_odom_x
-        #             # pid = self.plant_id(side)
-        #             # target_x = PLANT_NODES[pid][0] 
+                    # self.delay_then(5.0, lambda side=side: self.report_detection("FERTILIZER_REQUIRED",shape_side=side))
+                    sx, sy = shapes["triangle"]
+                    shape_odom_x, _ = self.shape_to_odom(sx, sy)
+                    target_x = shape_odom_x
+                    # pid = self.plant_id(side)
+                    # target_x = PLANT_NODES[pid][0] 
 
-        #             self.wait_until_aligned(
-        #                 target_x,
-        #                 lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
-        #             )
-        #         self.square_flag = False
-        #         continue
+                    self.wait_until_aligned(
+                        target_x,
+                        lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
+                    )
+                self.square_flag = False
+                return
 
         # ==== PENTAGON VALIDATION ====
         if "pentagon" in shapes:
