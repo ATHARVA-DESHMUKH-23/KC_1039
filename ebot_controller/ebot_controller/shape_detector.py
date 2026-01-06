@@ -682,15 +682,35 @@ class LiDARShapeDetector(Node):
 
                     if acute_cnt >= 2 and obtuse_cnt >= 1:
                         
-                        print("[Triangle:]"
-                            f"poly verts={len(approx)} "
-                            f"w={w} h={h} area={area:.1f} "
-                            f"x={x} y={y}"
-                            f"orient={orient:.1f} degs={angs}"
-                        )
+                        # print("[Triangle:]"
+                        #     f"poly verts={len(approx)} "
+                        #     f"w={w} h={h} area={area:.1f} "
+                        #     f"x={x} y={y}"
+                        #     f"orient={orient:.1f} degs={angs}"
+                        # )
                         shape = "triangle" 
-            # elif len(approx) == 8 and 35 < w < 45 and h < 45:
-            #     shape = "square" 
+            elif len(approx) == 8:
+                print("[Square:]"
+                    f"verts={len(approx)} "
+                    f"w={w} h={h} area={area:.1f} "
+                    f"orient={orient:.1f} "
+                    f"degs={angs}"
+                )
+                if (30 < w < 45 and 30 < h < 45 and abs(w - h) <= 5):
+
+                    near_90_cnt = sum(1 for a in angs if 70.0 <= a <= 110.0)
+                    angle_std = np.std(angs)
+                    
+
+                    if near_90_cnt >= 8 and angle_std < 10:
+                        # print("[Square:]"
+                        #     f"verts={len(approx)} "
+                        #     f"w={w} h={h} area={area:.1f} "
+                        #     f"orient={orient:.1f} "
+                        #     f"degs={angs}"
+                        # )
+                        shape = "square"
+
             # elif len(approx) == 7: 
             #     # print("pentagon:",w,h,area,x,y) 
             #     shape = "pentagon"
@@ -795,20 +815,20 @@ class LiDARShapeDetector(Node):
                 continue
 
         #     # # ---- DOUBLE-TAP logic for square ----
-        #     # if name == "square":
-        #     #     if not self.square_flag:
-        #     #         # first detection → arm the flag
-        #     #         self.square_flag = True
-        #     #     else:
-        #     #         # second detection → check movement + report BAD_HEALTH
-        #     #         if self.movement_allowed():
-        #     #             coords = shape_world_positions.get(name, None)
-        #     #             plant_id= self.plant_id(side)
-        #     #             #self.schedule_delayed_publish("BAD_HEALTH")
-        #     #             self.delay_then(3.0, lambda pid=plant_id: self.report_detection("BAD_HEALTH",pid))
-                        
-        #     #         self.square_flag = False
-        #     #     continue
+            if name == "square":
+                if self.movement_allowed() and not self.pending_alignment:
+                    self.pending_alignment = True
+                    self.pause_detection = True
+                    sx, sy = shapes["square"]
+                    shape_odom_x, _ = self.shape_to_odom(sx, sy)
+                    target_x = shape_odom_x
+                    # second detection → check movement + report BAD_HEALTH
+                    self.wait_until_aligned(
+                        target_x,
+                        lambda side=side: self._finalize_detection("BAD_HEALTH", side)
+                    )
+                    self.square_flag = False
+                continue
 
             # ---- Triangle instantly valid ----
             if name == "triangle":
