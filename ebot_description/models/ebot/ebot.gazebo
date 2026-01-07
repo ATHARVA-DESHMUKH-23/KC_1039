@@ -83,24 +83,6 @@
     <fdir1>0 0 1</fdir1>
   </gazebo>
 
-  <gazebo reference="RWL">
-    <material>Gazebo/Black</material>
-    <kp>1e15</kp>
-    <kd>1e14</kd>
-    <!-- <mu1>1.0</mu1>
-    <mu2>1.0</mu2> -->
-    <fdir1>0 0 1</fdir1>
-  </gazebo>
-
-  <gazebo reference="RWR">
-    <material>Gazebo/Black</material>
-    <kp>1e15</kp>
-    <kd>1e14</kd>
-    <!-- <mu1>1.0</mu1>
-    <mu2>1.0</mu2> -->
-    <fdir1>0 0 1</fdir1>
-  </gazebo>
-
   <gazebo reference="laser">
     <material>Gazebo/Black</material>
   </gazebo>
