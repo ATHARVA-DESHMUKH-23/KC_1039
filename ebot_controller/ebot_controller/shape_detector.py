@@ -839,15 +839,25 @@ class LiDARShapeDetector(Node):
                     
                     # self.delay_then(5.0, lambda side=side: self.report_detection("FERTILIZER_REQUIRED",shape_side=side))
                     sx, sy = shapes["triangle"]
-                    shape_odom_x, _ = self.shape_to_odom(sx, sy)
+                    shape_odom_x, shape_odom_y = self.shape_to_odom(sx, sy)
                     target_x = shape_odom_x
                     # pid = self.plant_id(side)
                     # target_x = PLANT_NODES[pid][0] 
+                    # 🚨 NEW RULE: triangle in first row → DOCK STATION
+                    if shape_odom_y < -1.0:
+                        self.get_logger().info(
+                            "[TRIANGLE] Detected in first row (y < -1) → DOCK_STATION"
+                        )
+                        self.wait_until_aligned(
+                            target_x,
+                            lambda: self._finalize_detection("DOCK_STATION", None)
+                        )
+                    else:
 
-                    self.wait_until_aligned(
-                        target_x,
-                        lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
-                    )
+                        self.wait_until_aligned(
+                            target_x,
+                            lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
+                        )
                 self.square_flag = False
                 return
 
