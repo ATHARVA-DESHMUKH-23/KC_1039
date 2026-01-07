@@ -90,6 +90,9 @@ class LiDARShapeDetector(Node):
 
         # Timer to enforce stop during hold
         # self.control_timer = self.create_timer(0.05, self.control_loop)
+        
+        self.dock_candidate_count = 0
+        self.DOCK_CONFIRM_FRAMES = 3
 
         self.get_logger().info("LiDAR Shape Detector Node Started")
 
@@ -672,28 +675,28 @@ class LiDARShapeDetector(Node):
             #             f"orient={orient:.1f} degs={angs}"
             #         )
 
-            # wall detection (unchanged)
+# ---------------- WALL ----------------
             if (len(approx) == 4 and 20 < w < 80 and h < 20 and 180 < y < 500):
                 shape = "wall"
-            elif len(approx) == 6 :  
-                if 35 < w < 55 and 25 < h < 40 and 400 < area < 750: 
+
+            # ---------------- PENTAGON (DOCK) FIRST ----------------
+            elif len(approx) >= 7:
+                if 500 < area < 1200:
+                    shape = "pentagon"
+
+            # ---------------- TRIANGLE AFTER ----------------
+            elif len(approx) == 6:
+                if 35 < w < 55 and 25 < h < 40 and 400 < area < 750:
+
                     acute_cnt  = sum(1 for a in angs if 45 <= a <= 70)
                     obtuse_cnt = sum(1 for a in angs if 120 <= a <= 140)
 
-                    if acute_cnt >= 2 and obtuse_cnt >= 1:
-                        
-                        print("[Triangle:]"
-                            f"poly verts={len(approx)} "
-                            f"w={w} h={h} area={area:.1f} "
-                            f"x={x} y={y}"
-                            f"orient={orient:.1f} degs={angs}"
-                        )
-                        shape = "triangle" 
+                    # IMPORTANT: triangle has exactly ONE obtuse angle
+                    if acute_cnt == 2 and obtuse_cnt == 1:
+                        shape = "triangle"
+
             # elif len(approx) == 8 and 35 < w < 45 and h < 45:
             #     shape = "square" 
-            # elif len(approx) == 7: 
-            #     # print("pentagon:",w,h,area,x,y) 
-            #     shape = "pentagon"
                 
             # Store shape with unique keys if needed
             if shape == "unknown":
@@ -781,6 +784,51 @@ class LiDARShapeDetector(Node):
         #             lambda : self._finalize_detection("BAD_HEALTH", "neg")
         #         )
         #     return            
+                    # ==== PENTAGON VALIDATION ====
+        if "pentagon" in shapes:
+            px, py = shapes["pentagon"]
+            p_side = side_from_py(py)
+
+            opposite_to_wall = (
+                (p_side == "pos" and wall_side == "neg") or
+                (p_side == "neg" and wall_side == "pos")
+            )
+
+            if opposite_to_wall:
+                unknown_count = 0
+                for n, (ux, uy) in shapes.items():
+                    if "unknown" in n and side_from_py(uy) == p_side:
+                        unknown_count += 1
+
+                triangle_present = "triangle" in shapes
+
+# ---- UNIQUE DOCK SIGNATURE + PERSISTENCE ----
+            if unknown_count == 1 and not triangle_present:
+
+                # increment candidate count
+                self.dock_candidate_count += 1
+
+                # not stable yet → wait
+                if self.dock_candidate_count < self.DOCK_CONFIRM_FRAMES:
+                    return
+
+                # confirmed dock
+                self.dock_candidate_count = 0
+
+                if self.movement_allowed():
+                    sx, sy = shapes["pentagon"]
+                    dock_x, _ = self.shape_to_odom(sx, sy)
+
+                    self.wait_until_aligned(
+                        dock_x,
+                        lambda: self._finalize_detection("DOCK_STATION", None)
+                    )
+                return
+            else:
+                # reset if pattern breaks
+                self.dock_candidate_count = 0
+            return
+
 
         # ==== TRIANGLE ====
         for name, (px, py) in shapes.items():
@@ -809,7 +857,6 @@ class LiDARShapeDetector(Node):
                         
         #     #         self.square_flag = False
         #     #     continue
-
             # ---- Triangle instantly valid ----
             if name == "triangle":
                 if self.movement_allowed() and not self.pending_alignment:
@@ -831,36 +878,7 @@ class LiDARShapeDetector(Node):
                 self.square_flag = False
                 return
 
-        # ==== PENTAGON VALIDATION ====
-        if "pentagon" in shapes:
-            px, py = shapes["pentagon"]
-            p_side = side_from_py(py)
-
-            opposite_to_wall = (
-                (p_side == "pos" and wall_side == "neg") or
-                (p_side == "neg" and wall_side == "pos")
-            )
-
-            if opposite_to_wall:
-                unknown_count = 0
-                for n, (ux, uy) in shapes.items():
-                    if "unknown" in n and side_from_py(uy) == p_side:
-                        unknown_count += 1
-
-                if unknown_count >= 1:
-                    # print('DOCK_STATION condition stified triggering movement_allowed')
-                    if self.movement_allowed():
-                        #self.schedule_delayed_publish("DOCK_STATION")
-                        # self.delay_then(8.0, lambda: self.report_detection("DOCK_STATION"))
-                        sx, sy = shapes["pentagon"]   # example
-                        shape_odom_x, _ = self.shape_to_odom(sx, sy)
-                        target_x = shape_odom_x
-
-                        self.wait_until_aligned(
-                            target_x,
-                            lambda : self._finalize_detection("DOCK_STATION", None)
-                        )
-
+        
     def wait_until_aligned(self, target_x, callback, tolerance=0.01):
         """
         Non-blocking alignment checker.
