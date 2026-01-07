@@ -15,20 +15,21 @@ from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
 from nav_msgs.msg import Odometry
 from builtin_interfaces.msg import Time
+from sensor_msgs.msg import Image
+from cv_bridge import CvBridge
+
 
 #plants Location for finding Plant__IDS
 PLANT_NODES = {
-    1: (-0.52164, -4.000),
-    2: (-0.521623, -2.7458),
-    3: (-0.521622, -1.3886),
-    4: (-0.5216,  -0.0410),
-    
-    5: (-2.3952,  -4.000),
-    6: (-2.3952,  -2.7458),
-    7: (-2.3953,  -1.3886),
-    8: (-2.3954,  -0.0400),
+    1: (1.3500, -0.8250),
+    2: (2.1000, -0.8250),
+    3: (2.8500, -0.8250),
+    4: (3.6000, -0.8250),
 
-    
+    5: (1.3500,  1.0060),
+    6: (2.1000,  1.0060),
+    7: (2.8500,  1.0060),
+    8: (3.6000,  1.0060),
 }
 
 class LiDARShapeDetector(Node):
@@ -59,7 +60,9 @@ class LiDARShapeDetector(Node):
         self.detection_pub = self.create_publisher(String, '/detection_status', 10)
         self.marker_pub = self.create_publisher(MarkerArray, '/lidar_shapes', 10)
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.debug_img_pub = self.create_publisher(Image,'/shape_detector/debug_image',10)
 
+        self.bridge = CvBridge()
         self.detect_marker_pub = self.create_publisher(Marker, '/detection_points', 10)
         self.det_marker_id = 0
 
@@ -128,7 +131,10 @@ class LiDARShapeDetector(Node):
         except Exception as e:
             # self.get_logger().warn(f"get_robot_pose: TF lookup failed: {e}")
             return None, None, None
-
+    
+    #----------------------------------------------------------
+    # ---------------- Shape marker publishing ----------------
+    #----------------------------------------------------------
     def publish_shape_markers(self, shapes, contours):
         markers = MarkerArray()
         stamp = self.get_clock().now().to_msg()
@@ -256,37 +262,27 @@ class LiDARShapeDetector(Node):
         # IMPORTANT: publish Marker directly, not MarkerArray
         self.detect_marker_pub.publish(m)
 
-    def delay_then(self, seconds, callback):
-        # ROS2 Humble has no oneshot timer → create timer then cancel inside wrapper
-        def wrapper():
-            try:
-                callback()
-            finally:
-                timer.cancel()   # cancel after first execution
-
-        timer = self.create_timer(seconds, wrapper)
-
-    def wait_until_aligned(self, target_y, callback, tolerance=0.01):
+    def publish_debug_image(self, img):
         """
-        Non-blocking alignment checker.
-        Checks robot Y against target_y every 50ms.
-        Calls callback() once aligned.
+        Publish OpenCV grayscale image to RViz as sensor_msgs/Image
         """
-        def checker():
-            x, y, yaw = self.get_robot_pose()
-            if x is None:
-                return  # odom not ready
-            
-            if abs(y - target_y) <= tolerance:
-                callback()
-                timer.cancel()  # stop checking once done
+        try:
+            ros_img = self.bridge.cv2_to_imgmsg(img, encoding="mono8")
+            ros_img.header.stamp = self.get_clock().now().to_msg()
+            ros_img.header.frame_id = "odom"  # frame doesn't matter for Image
+            self.debug_img_pub.publish(ros_img)
+        except Exception as e:
+            self.get_logger().warn(f"Debug image publish failed: {e}")
 
-        timer = self.create_timer(0.05, checker)
-    
-    def _finalize_detection(self, status, side):
-        self.report_detection(status, shape_side=side)
-        self.pending_alignment = False
-        self.pause_detection = False
+    # def delay_then(self, seconds, callback):
+    #     # ROS2 Humble has no oneshot timer → create timer then cancel inside wrapper
+    #     def wrapper():
+    #         try:
+    #             callback()
+    #         finally:
+    #             timer.cancel()   # cancel after first execution
+
+    #     timer = self.create_timer(seconds, wrapper)
 
 
     # ---------------- TF & movement gating ----------------
@@ -335,7 +331,7 @@ class LiDARShapeDetector(Node):
         # 1) Get robot position & log it
         # -------------------------------------------------------
         rx, ry = self.get_robot_position()
-        if ry is None:
+        if rx is None:
             self.get_logger().warn("movement_allowed: TF failed → rejecting detection.")
             return False
 
@@ -344,15 +340,15 @@ class LiDARShapeDetector(Node):
         # -------------------------------------------------------
         # 2) Y-RANGE VALIDATION
         # -------------------------------------------------------
-        if not (-4.5 <= ry <= 0.4):
+        if not (0.5 <= rx <= 4.0):
             self.get_logger().warn(
-                f"[movement_allowed] REJECT: Robot outside Y-range "
-                f"(allowed: -4.4 to 0.2, current y={ry:.3f})"
+                f"[movement_allowed] REJECT: Robot outside X-range "
+                f"(allowed: 0.5 to 4.0, current X={rx:.3f})"
             )
             return False
         else:
             self.get_logger().info(
-                f"[movement_allowed] Robot INSIDE allowed Y-range (y={ry:.3f})."
+                f"[movement_allowed] Robot INSIDE allowed X-range (X={rx:.3f})."
             )
 
         # -------------------------------------------------------
@@ -456,185 +452,69 @@ class LiDARShapeDetector(Node):
         self.detect_shapes(points, msg.header)
 
     # ---------------- Drawing ----------------
+    def draw_shapes(self, img, contour_labels):
+        for item in contour_labels:
+            cnt   = item["contour"]
+            name  = item["shape"]
+            area  = item["area"]
+            verts = item["verts"]
+            px    = item["px"]
+            py    = item["py"]
 
-    def draw_shapes(self, img, contours, shapes):
-        cy_center = 300
+            x, y, w, h = cv2.boundingRect(cnt)
 
-        for cnt in contours:
-            area = cv2.contourArea(cnt)
-            if area < 80 or area > 30000:
-                continue
-
-            approx = cv2.approxPolyDP(cnt, 0.04 * cv2.arcLength(cnt, True), True)
-            x, y, w, h = cv2.boundingRect(approx)
-
-            contour_mean_y = np.mean(cnt[:, :, 1])
-            pos = "pos" if contour_mean_y < cy_center else "neg"
-
-            # best-effort mapping by side
-            shape = None
-            for name, side in shapes.items():
-                if side == pos:
-                    shape = name
-                    break
-
-            if shape is None:
-                shape = "unknown"
-
-            # Draw
-            if shape.startswith("unknown"):
-                cv2.drawContours(img, [approx], -1, 180, 1)
-                cv2.putText(img, shape, (x, y - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, 180, 1)
+            # Color by shape
+            if name == "triangle":
+                color = (255,)
+            elif name == "square":
+                color = (200,)
+            elif name == "pentagon":
+                color = (150,)
+            elif name == "wall":
+                color = (100,)
             else:
-                cv2.drawContours(img, [approx], -1, 127, 2)
-                cv2.putText(img, f"{shape} ({pos})", (x, y - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, 255, 1)
-    
-    # ---------------- Detection reporting + 2s stop ----------------
+                color = (80,)
 
-    def report_detection(self, status: str,shape_side: str = None):
-        """
-        status: one of FERTILIZER_REQUIRED, BAD_HEALTH, DOCK_STATION
-        1. Get robot (x, y)
-        2. Publish to /detection_status: "Status,x,y"
-        3. Start 2s hold with zero cmd_vel
-        """
-        x, y, yaw = self.get_robot_pose()
-        if x is None:
-            x, y = 0.0, 0.0
-        
-        plant_id_val = 0
-        if shape_side is not None:
-            try:
-                plant_id_val = int(self.plant_id(shape_side))
-            except Exception as e:
-                self.get_logger().warn(f"report_detection: plant_id computation failed: {e}")
-                plant_id_val = 0
+            cv2.drawContours(img, [cnt], -1, color, 2)
 
-        msg = String()
-        msg.data = f"{status},{x:.2f},{y:.2f},{plant_id_val}"
-        self.detection_pub.publish(msg)
-        self.get_logger().info(f"= = = = = = = = Detection: {msg.data} = = = = = = = ")
-        
-        # publish visual marker in RViz
-        self.publish_detection_point(status, x, y)
-        
-        # # Start 2 second hold
-        # self.is_holding = True
-        # self.hold_until = self.get_clock().now() + Duration(seconds=2.0)
+            label = f"{name} | v={verts} a={area} | ({px:.2f},{py:.2f})"
+            cv2.putText(
+                img,
+                label,
+                (x, y - 6),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                color,
+                1
+            )
 
+    #-----------------------------------------------------
+    #---------------- Helper Functions --------------------
+    #-----------------------------------------------------
     # ---------------- Plant ID logic ----------------
-    def plant_id(self, shape_side):
+    def plant_id(self,shape_side):
         """
-        shape_side: "pos" or "neg" (from validate)
-        Returns integer plant id (1..8) or 0 if not found / TF failure.
-        Logic follows user's spec:
-         - determine row by robot x:
-             if x < 0.5 -> row1
-             elif x < 2.5 -> row2
-             else -> row3
-         - row1 or row3 -> closest plant to robot
-         - row2 -> use yaw to decide which half of plants to pick, and the mapping depends on yaw sign and shape_side
+        Returns the ID of the closest plant (Euclidean distance).
+        Returns 0 if TF fails.
         """
-        # sanity
-        if shape_side not in ("pos", "neg"):
-            return 0
 
-        rx, ry, yaw = self.get_robot_pose()
+        rx, ry, _ = self.get_robot_pose()
         if rx is None:
             self.get_logger().warn("plant_id: TF failed, cannot compute plant id.")
             return 0
 
-        # normalize yaw to [-pi, pi]
-        yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+        best_id = 0
+        best_d = float('inf')
 
-        def is_close(v, target, tol=0.40):
-            return abs(v - target) <= tol
+        for pid, (px, py) in PLANT_NODES.items():
+            d = math.hypot(px - rx, py - ry)
+            if d < best_d:
+                best_d = d
+                best_id = pid
 
-        # helper to find closest plant from a candidate list (by Euclidean distance)
-        def closest_plant_from_candidates(candidates):
-            """
-            Returns closest plant among candidates,
-            but ONLY from plants in front of the robot.
-            Falls back to normal closest if no front plant exists.
-            """
+        self.get_logger().info(f"Closest plant: {best_id}, distance: {best_d:.2f}")
+        return best_id
 
-            front_candidates = []
-
-            # Determine front direction based on yaw
-            facing_pos_y = is_close(yaw, 0.0, 0.40)        # facing +Y
-            facing_neg_y = is_close(yaw, -1.57, 0.40)      # facing -Y
-
-            for pid in candidates:
-                px, py = PLANT_NODES[pid]
-
-                # FRONT CONDITION
-                if facing_pos_y and py > ry+0.1:
-                    front_candidates.append(pid)
-                elif facing_neg_y and py < ry:
-                    front_candidates.append(pid)
-
-            # If we found valid front plants, use them
-            use_candidates = front_candidates if front_candidates else candidates
-
-            best_id = 0
-            best_d = float('inf')
-
-            for pid in use_candidates:
-                px, py = PLANT_NODES[pid]
-                d = math.hypot(px - rx, py - ry)
-                if d < best_d:
-                    best_d = d
-                    best_id = pid
-
-            return best_id
-
-
-        # Determine robot row using rx (as per user's thresholds)
-        if rx > -0.5:
-            row = 1
-            
-        elif rx > -2.5:
-            row = 2
-        else:
-            row = 3
-        self.get_logger().info(f"Robot is in {row}")
-
-        # prepare id groups:
-        # plants 1..4 have x around -0.52 (as per your mapping), plants 5..8 around -2.39
-        group_left = [5,6,7,8]   # x ~ -2
-        group_right = [1,2,3,4]  # x ~ -0.5
-        all_plants = list(PLANT_NODES.keys())
-
-        # Row 1 or row 3: simply closest plant among all
-        if row in (1, 3):
-            return closest_plant_from_candidates(all_plants)
-
-        # Row 2: need to consider yaw
-        # yaw close to 0 (+/-0.4)
-        if is_close(yaw, 0.0, 0.40):
-            # self.get_logger().info(f"Robot is headling opp of home {yaw}")
-            if shape_side == "pos":
-                # pos -> choose closest with x > -2  (group_right = 1..4)
-                return closest_plant_from_candidates(group_right)
-            else:  # shape_side == 'neg'
-                # neg -> choose closest with x < -2 (group_left = 5..8)
-                return closest_plant_from_candidates(group_left)
-
-        # yaw close to -1.57 (~ -pi/2)
-        if is_close(yaw, -1.57, 0.40):
-            # self.get_logger().info(f"Robot is headling toward home {yaw}")
-            if shape_side == "neg":
-                # pos -> choose closest with x < -2 (group_left)
-                return closest_plant_from_candidates(group_left)
-            else:
-                # neg -> choose closest with x > -2 (group_right)
-                return closest_plant_from_candidates(group_right)
-
-        # fallback: yaw ambiguous -> pick nearest among all
-        return closest_plant_from_candidates(all_plants)
-    
     # ---------------- Shape transfrom to odom logic ----------------
     def shape_to_odom(self, px, py):
         p = PointStamped()
@@ -650,6 +530,9 @@ class LiDARShapeDetector(Node):
         
         return p_odom.point.x, p_odom.point.y
     
+    #-----------------------------------------------------
+    #---------------- Main Logic Functions --------------------
+    #-----------------------------------------------------
     # ---------------- High-level LiDAR → image → shapes ----------------
     # ---------------- Shape extraction (contours) ----------------
     def detect_shapes(self, points, header):
@@ -672,10 +555,11 @@ class LiDARShapeDetector(Node):
         contours, _ = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         # Classify shapes (unchanged)
-        shapes = self.extract_shapes(contours, scale, cx, cy)
+        shapes, contour_labels = self.extract_shapes(contours, scale, cx, cy)
         
-        self.draw_shapes(img, contours, shapes)
-
+        self.draw_shapes(img, contour_labels)
+        
+        self.publish_debug_image(img)
         # >>> ADD THIS BLOCK FOR OPENCV VISUALIZATION <<<
         cv2.imshow("LiDAR Contours", img)
         cv2.waitKey(1)
@@ -691,6 +575,8 @@ class LiDARShapeDetector(Node):
         cy_center = 300
         unknown_id = 0  # unique ids for unknowns
         wall_id = 0     # unique ids for walls
+
+        contour_labels = []  # list of (contour, label) tuples
 
         def vertex_angles(polygon):
             """
@@ -791,52 +677,45 @@ class LiDARShapeDetector(Node):
                 shape = "wall"
             elif len(approx) == 6 :  
                 if 35 < w < 55 and 25 < h < 40 and 400 < area < 750: 
-                    if any(50.0 <= a <= 70.0 for a in angs) and any(110.0 <= a <= 130.0 for a in angs):
-                        print("[Triangle:]"
-                            f"poly verts={len(approx)} "
-                            f"w={w} h={h} area={area:.1f} "
-                            f"x={x} y={y}"
-                            f"orient={orient:.1f} degs={angs}"
-                        )
+                    acute_cnt  = sum(1 for a in angs if 45 <= a <= 70)
+                    obtuse_cnt = sum(1 for a in angs if 120 <= a <= 140)
+
+                    if acute_cnt >= 2 and obtuse_cnt >= 1:
+                        
+                        # print("[Triangle:]"
+                        #     f"poly verts={len(approx)} "
+                        #     f"w={w} h={h} area={area:.1f} "
+                        #     f"x={x} y={y}"
+                        #     f"orient={orient:.1f} degs={angs}"
+                        # )
                         shape = "triangle" 
-            elif len(approx) == 8 and 35 < w < 45 and h < 45:
-                shape = "square" 
-            elif len(approx) == 7: 
-                # print("pentagon:",w,h,area,x,y) 
-                shape = "pentagon"
-            # triangle: check vertex count (3), shape sizes and angle distribution
-            # triangles should have 3 vertices and their internal angles sum ~180.
-            # We use angle-based checks to be more robust: expect three angles, none nearly 0,
-            # and mean angle ~60 deg (but can vary); check min/max to be within reasonable range.
-            # elif len(approx) == 3:
-            #     # angle heuristic — tune thresholds according to your data
-            #     if (len(angs) == 3 and
-            #         all(10.0 < a < 150.0 for a in angs) and   # no degenerate angles
-            #         30.0 < ang_mean < 80.0):                  # mean angle roughly in triangle range
-            #         shape = "triangle"
+            elif len(approx) == 8:
+                print("[Square:]"
+                    f"verts={len(approx)} "
+                    f"w={w} h={h} area={area:.1f} "
+                    f"orient={orient:.1f} "
+                    f"degs={angs}"
+                )
+                if (30 < w < 45 and 30 < h < 45 and abs(w - h) <= 5):
 
-            # # square/rectangle: poly with 4 vertices but not "wall". Use angle ~90 deg check
-            # elif len(approx) == 4:
-            #     # internal angles should be near 90 deg for rectangle/square
-            #     if len(angs) == 4 and all(60.0 < a < 120.0 for a in angs):
-            #         # extra size filter to avoid calling it a square for tiny quads
-            #         if 20 < w < 80 and h < 45:
-            #             shape = "square"
+                    near_90_cnt = sum(1 for a in angs if 70.0 <= a <= 110.0)
+                    angle_std = np.std(angs)
+                    
 
-            # # pentagon: 5 vertices; typical internal angle ~108 deg (regular pentagon)
-            # elif len(approx) == 5:
-            #     if len(angs) == 5 and all(60.0 < a < 160.0 for a in angs):
-            #         # check mean close to 108±30 (tunable)
-            #         if 80.0 < ang_mean < 140.0:
-            #             shape = "pentagon"
+                    if near_90_cnt >= 8 and angle_std < 10:
+                        # print("[Square:]"
+                        #     f"verts={len(approx)} "
+                        #     f"w={w} h={h} area={area:.1f} "
+                        #     f"orient={orient:.1f} "
+                        #     f"degs={angs}"
+                        # )
+                        shape = "square"
 
-            # # fallback: your previous condition for 6/7/8 vertices (you used weird counts earlier)
-            # elif len(approx) == 6:
-            #     # you previously printed "triangle" when len==6 — that looked odd.
-            #     # If you have a specific mapping, test angles here similarly.
-            #     pass
-
-            # store
+            # elif len(approx) == 7: 
+            #     # print("pentagon:",w,h,area,x,y) 
+            #     shape = "pentagon"
+                
+            # Store shape with unique keys if needed
             if shape == "unknown":
                 key = f"unknown{unknown_id}"
                 unknown_id += 1
@@ -848,10 +727,20 @@ class LiDARShapeDetector(Node):
             else:
                 shapes[shape] = (px, py)
 
+            contour_labels.append({
+                "contour": approx,
+                "shape": shape,
+                "px": px,
+                "py": py,
+                "area": int(area),
+                "verts": len(approx)
+            })
+
+
         # if any(s in shapes for s in ("square", "triangle", "pentagon","wall2")):
             # print(f"Shapes={shapes}")
 
-        return shapes
+        return shapes, contour_labels
     
     def validate_shapes(self, shapes):
         # if shape_world_positions is None:
@@ -884,35 +773,36 @@ class LiDARShapeDetector(Node):
             wall_side = "pos"
         
         # ==== SQUARE using walls====
-        if(wall_pos_count == 2 and wall_neg_count == 1):
-            if self.movement_allowed() and not self.pending_alignment:
-                self.pending_alignment = True
-                self.pause_detection = True
-                # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="pos")) 
-                pid = self.plant_id("pos")
-                target_y = PLANT_NODES[pid][1] 
+        # if(wall_pos_count == 2 and wall_neg_count == 1):
+        #     if self.movement_allowed() and not self.pending_alignment:
+        #         self.pending_alignment = True
+        #         self.pause_detection = True
+        #         # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="pos")) 
+        #         pid = self.plant_id("pos")
+        #         target_x = PLANT_NODES[pid][0] 
 
-                self.wait_until_aligned(
-                    target_y,
-                    lambda : self._finalize_detection("BAD_HEALTH", "pos")
-                )
+        #         self.wait_until_aligned(
+        #             target_x,
+        #             lambda : self._finalize_detection("BAD_HEALTH", "pos")
+        #         )
 
-            return
-        if(wall_neg_count == 2 and wall_pos_count == 1):
-            if self.movement_allowed() and not self.pending_alignment:
-                self.pending_alignment = True
-                self.pause_detection = True
-                # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="neg"))
-                pid = self.plant_id("neg")
-                target_y = PLANT_NODES[pid][1] 
+        #     return
+        
+        # if(wall_neg_count == 2 and wall_pos_count == 1):
+        #     if self.movement_allowed() and not self.pending_alignment:
+        #         self.pending_alignment = True
+        #         self.pause_detection = True
+        #         # self.delay_then(2.0, lambda: self.report_detection("BAD_HEALTH", shape_side="neg"))
+        #         pid = self.plant_id("neg")
+        #         target_x = PLANT_NODES[pid][0] 
 
-                self.wait_until_aligned(
-                    target_y,
-                    lambda : self._finalize_detection("BAD_HEALTH", "neg")
-                )
-            return            
+        #         self.wait_until_aligned(
+        #             target_x,
+        #             lambda : self._finalize_detection("BAD_HEALTH", "neg")
+        #         )
+        #     return            
 
-        # ==== TRIANGLE & SQUARE ====
+        # ==== TRIANGLE ====
         for name, (px, py) in shapes.items():
             if name.startswith("wall"):
                 continue
@@ -924,21 +814,21 @@ class LiDARShapeDetector(Node):
             if not opposite:
                 continue
 
-            # # ---- DOUBLE-TAP logic for square ----
-            # if name == "square":
-            #     if not self.square_flag:
-            #         # first detection → arm the flag
-            #         self.square_flag = True
-            #     else:
-            #         # second detection → check movement + report BAD_HEALTH
-            #         if self.movement_allowed():
-            #             coords = shape_world_positions.get(name, None)
-            #             plant_id= self.plant_id(side)
-            #             #self.schedule_delayed_publish("BAD_HEALTH")
-            #             self.delay_then(3.0, lambda pid=plant_id: self.report_detection("BAD_HEALTH",pid))
-                        
-            #         self.square_flag = False
-            #     continue
+        #     # # ---- DOUBLE-TAP logic for square ----
+            if name == "square":
+                if self.movement_allowed() and not self.pending_alignment:
+                    self.pending_alignment = True
+                    self.pause_detection = True
+                    sx, sy = shapes["square"]
+                    shape_odom_x, _ = self.shape_to_odom(sx, sy)
+                    target_x = shape_odom_x
+                    # second detection → check movement + report BAD_HEALTH
+                    self.wait_until_aligned(
+                        target_x,
+                        lambda side=side: self._finalize_detection("BAD_HEALTH", side)
+                    )
+                    self.square_flag = False
+                continue
 
             # ---- Triangle instantly valid ----
             if name == "triangle":
@@ -949,17 +839,17 @@ class LiDARShapeDetector(Node):
                     
                     # self.delay_then(5.0, lambda side=side: self.report_detection("FERTILIZER_REQUIRED",shape_side=side))
                     sx, sy = shapes["triangle"]
-                    _, shape_odom_y = self.shape_to_odom(sx, sy)
-                    target_y = shape_odom_y
+                    shape_odom_x, _ = self.shape_to_odom(sx, sy)
+                    target_x = shape_odom_x
                     # pid = self.plant_id(side)
-                    # target_y = PLANT_NODES[pid][1] 
+                    # target_x = PLANT_NODES[pid][0] 
 
                     self.wait_until_aligned(
-                        target_y,
+                        target_x,
                         lambda side=side: self._finalize_detection("FERTILIZER_REQUIRED", side)
                     )
                 self.square_flag = False
-                continue
+                return
 
         # ==== PENTAGON VALIDATION ====
         if "pentagon" in shapes:
@@ -983,13 +873,68 @@ class LiDARShapeDetector(Node):
                         #self.schedule_delayed_publish("DOCK_STATION")
                         # self.delay_then(8.0, lambda: self.report_detection("DOCK_STATION"))
                         sx, sy = shapes["pentagon"]   # example
-                        _, shape_odom_y = self.shape_to_odom(sx, sy)
-                        target_y = shape_odom_y
+                        shape_odom_x, _ = self.shape_to_odom(sx, sy)
+                        target_x = shape_odom_x
 
                         self.wait_until_aligned(
-                            target_y,
+                            target_x,
                             lambda : self._finalize_detection("DOCK_STATION", None)
                         )
+
+    def wait_until_aligned(self, target_x, callback, tolerance=0.01):
+        """
+        Non-blocking alignment checker.
+        Checks robot Y against target_x every 50ms.
+        Calls callback() once aligned.
+        """
+        def checker():
+            x, y, yaw = self.get_robot_pose()
+            if x is None:
+                return  # odom not ready
+            
+            if abs(x - target_x) <= tolerance:
+                callback()
+                timer.cancel()  # stop checking once done
+
+        timer = self.create_timer(0.05, checker)
+    
+    def _finalize_detection(self, status, side):
+        self.report_detection(status, shape_side=side)
+        self.pending_alignment = False
+        self.pause_detection = False
+
+    # ---------------- Detection reporting + stop ----------------
+
+    def report_detection(self, status: str,shape_side: str = None):
+        """
+        status: one of FERTILIZER_REQUIRED, BAD_HEALTH, DOCK_STATION
+        1. Get robot (x, y)
+        2. Publish to /detection_status: "Status,x,y"
+        3. Start 2s hold with zero cmd_vel
+        """
+        x, y, yaw = self.get_robot_pose()
+        if x is None:
+            x, y = 0.0, 0.0
+        
+        plant_id_val = 0
+        if shape_side is not None:
+            try:
+                plant_id_val = int(self.plant_id(shape_side))
+            except Exception as e:
+                self.get_logger().warn(f"report_detection: plant_id computation failed: {e}")
+                plant_id_val = 0
+
+        msg = String()
+        msg.data = f"{status},{x:.2f},{y:.2f},{plant_id_val}"
+        self.detection_pub.publish(msg)
+        self.get_logger().info(f"= = = = = = = = Detection: {msg.data} = = = = = = = ")
+        
+        # publish visual marker in RViz
+        self.publish_detection_point(status, x, y)
+        
+        # # Start 2 second hold
+        # self.is_holding = True
+        # self.hold_until = self.get_clock().now() + Duration(seconds=2.0)
 
 def main(args=None):
 
