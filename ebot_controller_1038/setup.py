@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = 'ebot_controller'
+package_name = 'ebot_controller_1038'
 
 setup(
     name=package_name,
@@ -24,8 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'ebot_nav = ebot_controller.ebot_nav:main',
-            'shape_detector = ebot_controller.shape_detector:main',
+            'ebot_nav = ebot_controller_1038.ebot_nav:main',
+            'shape_detector = ebot_controller_1038.shape_detector:main',
         ],
     },
 )
