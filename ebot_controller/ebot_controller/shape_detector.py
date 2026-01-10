@@ -21,11 +21,11 @@ from cv_bridge import CvBridge
 
 #plants Location for finding Plant__IDS
 PLANT_NODES = {
-    1: (1.3500, -0.8250),
-    2: (2.1000, -0.8250),
-    3: (2.8500, -0.8250),
-    4: (3.6000, -0.8250),
-
+    1: (1.4500, -0.8250),
+    2: (2.2000, -0.8250),
+    3: (2.9500, -0.8250),
+    4: (3.7000, -0.8250),
+    
     5: (1.3500,  1.0060),
     6: (2.1000,  1.0060),
     7: (2.8500,  1.0060),
@@ -83,6 +83,7 @@ class LiDARShapeDetector(Node):
         self.hold_until = None
         
         self.pending_action = None
+        
         # durations (seconds) — tweak if needed
         self.move_duration = 2   # move forward for 1 second before publishing
         self.hold_duration = 2.0   # hold for 2 seconds after publishing
@@ -424,6 +425,8 @@ class LiDARShapeDetector(Node):
     def lidar_callback(self, msg: LaserScan):
         # If we are currently holding after a detection → ignore scans
         self.lidar_frame = msg.header.frame_id
+
+        self.check_row1_dock_station()
         
         if self.pause_detection:
             return
@@ -529,6 +532,43 @@ class LiDARShapeDetector(Node):
         print(p_odom.point.x, p_odom.point.y) #''' just for debug purpose, remove when not needed'''
         
         return p_odom.point.x, p_odom.point.y
+
+    def check_row1_dock_station(self):
+        """
+        Independent rule:
+        If robot is in row-1 (y < -1) and x ≈ 2 ± 0.25,
+        trigger DOCK_STATION exactly once per entry.
+        """
+
+        if self.pending_alignment:
+            return
+
+        rx, ry, _ = self.get_robot_pose()
+        if rx is None:
+            return
+
+        # Condition
+        in_row1 = ry < -1.0
+        near_x2 = abs(rx - 2.0) <= 0.25
+
+        if in_row1 and near_x2:
+            if not self.row1_dock_triggered:
+                self.get_logger().info(
+                    "[ROW-1 CHECK] Robot at row-1 & x≈2 → DOCK_STATION"
+                )
+
+                self.row1_dock_triggered = True
+                self.pending_alignment = True
+                self.pause_detection = True
+
+                self.wait_until_aligned(
+                    2.0,
+                    lambda: self._finalize_detection("DOCK_STATION", None)
+                )
+        else:
+            # reset latch when robot leaves the zone
+            self.row1_dock_triggered = False
+
     
     #-----------------------------------------------------
     #---------------- Main Logic Functions --------------------
