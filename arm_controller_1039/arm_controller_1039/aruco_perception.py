@@ -378,7 +378,7 @@ class aruco_tf(Node):
             t.child_frame_id = f"1039_{names}"
             
             if(marker_id==3):
-                t.transform.translation.x = z-0.16
+                t.transform.translation.x = z-0.20
                 t.transform.translation.y = x+0.10
                 t.transform.translation.z = y-0.05
             else:

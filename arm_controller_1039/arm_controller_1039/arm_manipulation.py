@@ -99,7 +99,7 @@ class CartesianPoseFollower(Node):
         # Stages:
         # waiting_for_pick -> picking -> lifting -> placing -> (after fertiliser) fruit_sequence
         # fruit_sequence stages: goto_tray -> wait_for_fruit -> goto_fruit -> attach -> lift_fruit -> goto_dustbin -> detach -> return_tray
-        self.stage = "idle"
+        self.stage = "waiting_for_pick"
 
         self._last_idle_log = 0.0
 
@@ -118,6 +118,9 @@ class CartesianPoseFollower(Node):
         self.dustbin_quat = np.array([-0.684, 0.726, 0.05, 0.008])
         self.center_pos = np.array([0.120, -0.109, 0.445])
         self.center_quat = np.array([0.501, 0.497, 0.503, 0.499])
+        self.can_place_pos  = np.array([0.714, -0.006, 0.347])
+        self.can_place_quat = np.array([0.000, 1.000, 0.000, 0.026])
+
 
         self.lift_height_after_pick = 0.10  # 10 cm lift after picking fruit
 
@@ -351,6 +354,15 @@ class CartesianPoseFollower(Node):
     def set_goal(self, pos: np.ndarray, quat: np.ndarray):
         self.current_goal = (pos, quat)
         self.last_goal_time = time.time()
+    
+    def debug_goal(self, tag):
+        if self.current_goal is None:
+            self.get_logger().info(f"[{tag}] Goal=None")
+        else:
+            pos, quat = self.current_goal
+            self.get_logger().info(
+                f"[{tag}] Goal pos={np.round(pos,3)}, quat={np.round(quat,3)}"
+            )
 
     # -------------------------------------------------------
     # Publish twist helper
@@ -399,34 +411,34 @@ class CartesianPoseFollower(Node):
                 self.get_logger().info("Waiting for can position TF...")
                 return
             # --- WAIT FOR CART TF and SAVE IT BEFORE picking ---
-            got_cart = self.wait_for_and_save_cart(max_total_time=5.0)
-            if(not self.is_fertilizer_return):
-                if not got_cart:
-                    # decide fallback behavior:
-                    # 1) skip waiting and proceed to place using cached cart pose if any
-                    # 2) or give up and return to tray / safe point.
-                    if self.saved_cart_pose is not None:
-                        self.get_logger().warn("Using previously saved cart pose (older) for placement.")
-                    else:
-                        self.get_logger().warn("No cart pose available — returning to tray and will retry later.")
-                        # go to tray safe point and continue fruit sequence or finish fertiliser flow
-                        # prefer saved cart pose if available and recent
-                        if self.saved_cart_pose is not None and (time.time() - self.saved_cart_pose[2]) < 10.0:
-                            drop_pos, drop_quat = self.saved_cart_pose[0], self.saved_cart_pose[1]
-                            self.get_logger().info("Using saved cart pose for placing.")
-                        else:
-                            drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame, max_age_sec=15.0)
-                            if drop_pos is None:
-                                self.get_logger().info("Waiting for cart TF...")
-                                return
+            # got_cart = self.wait_for_and_save_cart(max_total_time=5.0)
+            # if(not self.is_fertilizer_return):
+            #     if not got_cart:
+            #         # decide fallback behavior:
+            #         # 1) skip waiting and proceed to place using cached cart pose if any
+            #         # 2) or give up and return to tray / safe point.
+            #         if self.saved_cart_pose is not None:
+            #             self.get_logger().warn("Using previously saved cart pose (older) for placement.")
+            #         else:
+            #             self.get_logger().warn("No cart pose available — returning to tray and will retry later.")
+            #             # go to tray safe point and continue fruit sequence or finish fertiliser flow
+            #             # prefer saved cart pose if available and recent
+            #             if self.saved_cart_pose is not None and (time.time() - self.saved_cart_pose[2]) < 10.0:
+            #                 drop_pos, drop_quat = self.saved_cart_pose[0], self.saved_cart_pose[1]
+            #                 self.get_logger().info("Using saved cart pose for placing.")
+            #             else:
+            #                 drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame, max_age_sec=15.0)
+            #                 if drop_pos is None:
+            #                     self.get_logger().info("Waiting for cart TF...")
+            #                     return
 
-                        if drop_pos is None:
-                            # if even this fails, fallback: return to tray and mark as waiting
-                            self.stage = "placing"
-                            self.set_goal(self.tray_pos, self.tray_quat)
-                            return
-                        else:
-                            self.saved_cart_pose = (drop_pos, drop_quat, time.time())
+            #             if drop_pos is None:
+            #                 # if even this fails, fallback: return to tray and mark as waiting
+            #                 self.stage = "placing"
+            #                 self.set_goal(self.tray_pos, self.tray_quat)
+            #                 return
+            #             else:
+            #                 self.saved_cart_pose = (drop_pos, drop_quat, time.time())
 
             # --- SIMPLE 4 cm BACK OFFSET ---
             
@@ -458,6 +470,13 @@ class CartesianPoseFollower(Node):
         elif self.stage == "picking":
             # current_goal already set
             self.publish_status("PICKING")
+            pass
+        
+        elif self.stage == "moving":
+            self.publish_status("moving")
+            pass
+        elif self.stage == "moving2":
+            self.publish_status("moving2")
             pass
 
         elif self.stage == "lifting":
@@ -583,7 +602,7 @@ class CartesianPoseFollower(Node):
                 self.get_logger().info("Center reached → finishing task")
                 self.stage = "done"
                 return
-            if self.stage in ["pre_pick","picking", "lifting", "placing"]:
+            if self.stage in ["pre_pick","picking", "lifting", "placing", "moving","moving2"]:
                 if self.stage == "pre_pick":
                     self.get_logger().info("Reached safe pick before pick — checking distance for pickup.")
                     if dist < self.pos_tol and np.linalg.norm(e_ang) < self.ang_tol:
@@ -612,19 +631,35 @@ class CartesianPoseFollower(Node):
                         # fallthrough to place at cart anyway
 
                 elif self.stage == "lifting":
-                    self.get_logger().info("Lift complete — moving to cart position.")
+                    self.get_logger().info("Lift complete — moving to drop position.")
                     if (self.is_fertilizer_return==True):
                         pos, quat = self.fertilizer_pick_pose
                         self.set_goal(pos, quat)
                         self.stage = "placing"
                         return
-                    drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame,max_age_sec=15.0)
-                    if drop_pos is None:
-                        self.get_logger().info("Waiting for cart TF...")
-                        return
-                    drop_pos = drop_pos + np.array([0.0, 0.0, 0.20])
-                    self.set_goal(drop_pos, drop_quat)
+                    self.set_goal(self.can_place_pos, self.can_place_quat)
+                    # drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame,max_age_sec=15.0)
+                    # if drop_pos is None:
+                    #     self.get_logger().info("Waiting for cart TF...")
+                    #     return
+                    # drop_pos = drop_pos + np.array([0.0, 0.0, 0.20])
+                    # self.set_goal(drop_pos, drop_quat)
+                    self.stage = "moving"
+                    return
+                
+                elif self.stage == "moving":
+                    self.get_logger().info("Reached intermediate move position.")
+                    self.set_goal(self.tray_pos, self.tray_quat)
+                    
+                    self.stage = "moving2"
+                    # not used currently
+                    return
+                elif self.stage == "moving2":
+                    self.get_logger().info("Reached intermediate move2 position.")
+                    self.set_goal(self.dustbin_pos, self.dustbin_quat)
+                    
                     self.stage = "placing"
+                    # not used currently
                     return
 
                 elif self.stage == "placing":

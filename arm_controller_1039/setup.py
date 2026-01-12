@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = 'arm_controller'
+package_name = 'arm_controller_1039'
 
 setup(
     name=package_name,
@@ -24,12 +24,13 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'aruco_perception = arm_controller.aruco_perception:main',
-            'bad_fruits_perception = arm_controller.bad_fruits_perception:main',
-            'arm_manipulation = arm_controller.arm_manipulation:main',
-            'joint_servo_demo = arm_controller.joint_servo_demo:main',
-            'end_effactor_servoing = arm_controller.end_effactor_servoing:main',
-            'task1c = arm_controller.task1c:main',
+            'aruco_perception = arm_controller_1039.aruco_perception:main',
+            'bad_fruits_perception = arm_controller_1039.bad_fruits_perception:main',
+            'arm_manipulation = arm_controller_1039.arm_manipulation:main',
+            'joint_servo_demo = arm_controller_1039.joint_servo_demo:main',
+            'end_effactor_servoing = arm_controller_1039.end_effactor_servoing:main',
+            'task1c = arm_controller_1039.task1c:main',
+            'fixed_frame_tf_publisher = arm_controller_1039.fixed_frame_tf_publisher:main',
         ],
     },
 )
