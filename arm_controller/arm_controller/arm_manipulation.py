@@ -10,7 +10,7 @@ import tf_transformations
 from tf2_ros import Buffer, TransformListener
 from geometry_msgs.msg import TransformStamped
 from std_msgs.msg import Float64MultiArray
-from std_msgs.msg import String, Float64MultiArray
+from std_msgs.msg import String, Float64MultiArray, Float64
 
 
 # magnet attach/detach imports
@@ -60,6 +60,24 @@ class CartesianPoseFollower(Node):
         #subcribe to request status
         self.req_sub=self.create_subscription(String,"/ur5/request",self.request_cb,10)
 
+        # ---- Joint servo coordination ----
+        self.joint_cmd_pub = self.create_publisher(
+            Float64,
+            '/arm_controller/joint_state_request',
+            10
+        )
+
+        self.joint_status_sub = self.create_subscription(
+            String,
+            '/arm_controller/rotation_status',
+            self.joint_status_cb,
+            10
+        )
+
+        self.waiting_for_joint = False
+        self.joint_done = False
+
+
         # Wait for services to be ready
         while not self.attach_cli.wait_for_service(timeout_sec=1.0):
             self.get_logger().warn('/attach_link service not available, waiting...')
@@ -107,6 +125,8 @@ class CartesianPoseFollower(Node):
         self.dustbin_quat = np.array([-0.684, 0.726, 0.05, 0.008])
         self.center_pos = np.array([0.120, -0.109, 0.445])
         self.center_quat = np.array([0.501, 0.497, 0.503, 0.499])
+        self.can_place_pos  = np.array([0.714, -0.006, 0.347])
+        self.can_place_quat = np.array([0.000, 1.000, 0.000, 0.026])
 
         self.lift_height_after_pick = 0.10  # 10 cm lift after picking fruit
 
@@ -141,6 +161,13 @@ class CartesianPoseFollower(Node):
         msg = String()
         msg.data = status
         self.status_pub.publish(msg)
+
+    def joint_status_cb(self, msg: String):
+        if msg.data == "done":
+            self.joint_done = True
+            self.waiting_for_joint = False
+            self.get_logger().info("Joint rotation completed")
+
 
     def request_cb(self, msg: String):
         req = msg.data.strip()
@@ -281,6 +308,16 @@ class CartesianPoseFollower(Node):
         self.current_goal = (pos, quat)
         self.last_goal_time = time.time()
 
+    def debug_goal(self, tag):
+        if self.current_goal is None:
+            self.get_logger().info(f"[{tag}] Goal=None")
+        else:
+            pos, quat = self.current_goal
+            self.get_logger().info(
+                f"[{tag}] Goal pos={np.round(pos,3)}, quat={np.round(quat,3)}"
+            )
+
+
     # -------------------------------------------------------
     # Main control loop
     # -------------------------------------------------------
@@ -297,6 +334,29 @@ class CartesianPoseFollower(Node):
         if self.stage == "done":
             self.stop_and_finish()
             return
+        
+        if self.stage == "waiting_for_base_rotation":
+            self.publish_status("ROTATING_BASE")
+
+            if self.joint_done:
+                self.get_logger().info("Base rotation done — continuing task")
+
+                self.waiting_for_joint = False
+                self.joint_done = False
+
+                if self.is_fertilizer_return:
+                    pos, quat = self.fertilizer_pick_pose
+                    self.set_goal(pos, quat)
+                else:
+                   self.set_goal(self.dustbin_pos, self.dustbin_quat)
+
+                self.stage = "placing"
+                return
+
+            # HOLD ARM STILL
+            self.pub.publish(Twist())
+            return
+
 
         # -------------------
         # Stage logic and dynamic goal selection
@@ -304,39 +364,40 @@ class CartesianPoseFollower(Node):
         # (A) Fertiliser handling (existing flow) ----------------
         if self.stage == "waiting_for_pick":
             self.publish_status("FINDING")
-            goal_pos, goal_quat = self.get_goal_from_tf(self.pick_frame)
+            goal_pos, goal_quat = self.get_goal_from_tf(self.pick_frame, max_age_sec=6.0)
             if goal_pos is None:
                 self.get_logger().info("Waiting for can position TF...")
                 return
             # --- WAIT FOR CART TF and SAVE IT BEFORE picking ---
-            got_cart = self.wait_for_and_save_cart(max_total_time=5.0)
-            if(not self.is_fertilizer_return):
-                if not got_cart:
-                    # decide fallback behavior:
-                    # 1) skip waiting and proceed to place using cached cart pose if any
-                    # 2) or give up and return to tray / safe point.
-                    if self.saved_cart_pose is not None:
-                        self.get_logger().warn("Using previously saved cart pose (older) for placement.")
-                    else:
-                        self.get_logger().warn("No cart pose available — returning to tray and will retry later.")
-                        # go to tray safe point and continue fruit sequence or finish fertiliser flow
-                        # prefer saved cart pose if available and recent
-                        if self.saved_cart_pose is not None and (time.time() - self.saved_cart_pose[2]) < 10.0:
-                            drop_pos, drop_quat = self.saved_cart_pose[0], self.saved_cart_pose[1]
-                            self.get_logger().info("Using saved cart pose for placing.")
-                        else:
-                            drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame, max_age_sec=15.0)
-                            if drop_pos is None:
-                                self.get_logger().info("Waiting for cart TF...")
-                                return
+            # got_cart = self.wait_for_and_save_cart(max_total_time=5.0)
+            # if(not self.is_fertilizer_return):
+            #     if not got_cart:
+            #         # decide fallback behavior:
+            #         # 1) skip waiting and proceed to place using cached cart pose if any
+            #         # 2) or give up and return to tray / safe point.
+            #         if self.saved_cart_pose is not None:
+            #             self.get_logger().warn("Using previously saved cart pose (older) for placement.")
+            #         else:
+            #             self.get_logger().warn("No cart pose available — returning to tray and will retry later.")
+            #             # go to tray safe point and continue fruit sequence or finish fertiliser flow
+            #             # prefer saved cart pose if available and recent
+            #             if self.saved_cart_pose is not None and (time.time() - self.saved_cart_pose[2]) < 10.0:
+            #                 drop_pos, drop_quat = self.saved_cart_pose[0], self.saved_cart_pose[1]
+            #                 self.get_logger().info("Using saved cart pose for placing.")
+            #             else:
+            #                 drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame, max_age_sec=15.0)
+            #                 if drop_pos is None:
+            #                     self.get_logger().info("Waiting for cart TF...")
+            #                     return
 
-                        if drop_pos is None:
-                            # if even this fails, fallback: return to tray and mark as waiting
-                            self.stage = "placing"
-                            self.set_goal(self.tray_pos, self.tray_quat)
-                            return
-                        else:
-                            self.saved_cart_pose = (drop_pos, drop_quat, time.time())
+            #             if drop_pos is None:
+            #                 # if even this fails, fallback: return to tray and mark as waiting
+            #                 self.stage = "placing"
+            #                 self.set_goal(self.tray_pos, self.tray_quat)
+            #                 self.debug_goal("SET_GOAL")
+            #                 return
+            #             else:
+            #                 self.saved_cart_pose = (drop_pos, drop_quat, time.time())
 
             # --- SIMPLE 4 cm BACK OFFSET ---
             
@@ -358,6 +419,7 @@ class CartesianPoseFollower(Node):
             self.get_logger().info("Can TF found — moving to pick position.")
             self.fertilizer_pick_pose = (goal_pos.copy(),goal_quat.copy())
             self.set_goal(pp_goal_pos, goal_quat)
+            self.debug_goal("SET_GOAL")
             return
 
         elif self.stage == "pre_pick":
@@ -385,7 +447,9 @@ class CartesianPoseFollower(Node):
             not np.allclose(self.current_goal[0], self.center_pos, atol=1e-6):
                 self.get_logger().info("CENTER → commanding center pose")
                 self.set_goal(self.center_pos, self.center_quat)
+                self.debug_goal("SET_GOAL")
             pass
+            
 
 
         # (B) Fruit sequence ----------------
@@ -396,6 +460,7 @@ class CartesianPoseFollower(Node):
                 self.sub_stage = 'goto_tray'
                 self.get_logger().info('Entering fruit_sequence: goto_tray')
                 self.set_goal(self.tray_pos, self.tray_quat)
+                self.debug_goal("SET_GOAL")
                 # reset counters
                 self.fruit_missing_counter = 0
                 self.fruit_wait_cycles = 0
@@ -432,6 +497,7 @@ class CartesianPoseFollower(Node):
                     self.get_logger().info(f"Fruit TF found — moving to offset pick position ({fruit_pos}).")
                     
                     self.set_goal(fruit_pos, fruit_quat)
+                    self.debug_goal("SET_GOAL")
                     self.get_logger().info(f"current goal ({self.current_goal}).")
                     self.sub_stage = 'goto_fruit'
                     return
@@ -526,14 +592,26 @@ class CartesianPoseFollower(Node):
                         self.set_goal(pos, quat)
                         self.stage = "placing"
                         return
+                    self.set_goal(self.tray_pos, self.tray_quat)
                     drop_pos, drop_quat = self.get_goal_from_tf(self.place_frame,max_age_sec=15.0)
                     if drop_pos is None:
                         self.get_logger().info("Waiting for cart TF...")
                         return
                     drop_pos = drop_pos + np.array([0.0, 0.0, 0.20])
-                    self.set_goal(drop_pos, drop_quat)
+                    self.set_goal(self.can_place_pos, self.can_place_quat)
+                    self.debug_goal("SET_GOAL")
                     self.stage = "placing"
-                    return
+                        # Send rotate command ONCE
+                    # if not self.waiting_for_joint:
+                    #     cmd = Float64()
+                    #     cmd.data = 0.0
+                    #     self.joint_cmd_pub.publish(cmd)
+
+                    #     self.waiting_for_joint = True
+                    #     self.joint_done = False
+                    #     self.stage = "waiting_for_base_rotation"
+                    #     return
+                    
 
                 elif self.stage == "placing":
                     self.get_logger().info("Reached drop position — releasing fertiliser.")
@@ -546,11 +624,12 @@ class CartesianPoseFollower(Node):
                         self.stage="done"
                         return
                     self.get_logger().info("Fertiliser placed — switching to fruit sequence.")
-                    self.stage = "center"
+                    self.stage = "fruit_sequence"
                     self.publish_status("PLACED_FERTILIZER")
                     # initialize sub_stage and move to tray
                     # self.sub_stage = 'goto_tray'
                     self.set_goal(self.tray_pos, self.tray_quat)
+                    self.debug_goal("SET_GOAL")
                     # reset counters
                     self.fruit_missing_counter = 0
                     self.fruit_wait_cycles = 0

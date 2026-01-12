@@ -27,6 +27,8 @@ setup(
             'aruco_perception = arm_controller.aruco_perception:main',
             'bad_fruits_perception = arm_controller.bad_fruits_perception:main',
             'arm_manipulation = arm_controller.arm_manipulation:main',
+            'joint_servo_demo = arm_controller.joint_servo_demo:main',
+            'task1c = arm_controller.task1c:main'
         ],
     },
 )

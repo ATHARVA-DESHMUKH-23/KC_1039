@@ -13,6 +13,7 @@ import math
 import time
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
+import signal
 
 # ===== Parameters =====
 POS_TOLERANCE = 0.2
@@ -55,6 +56,7 @@ ADJACENCY = {
     'home':     ['r2_right'],
     'dock':     ['r1_left', 'r1_right']
 }
+
 
 def normalize_angle(a):
     while a > math.pi:
@@ -134,6 +136,15 @@ class EBotNavigator(Node):
         cosy = 1.0 - 2.0 * (q.y**2 + q.z**2)
         self.pose_yaw = math.atan2(siny, cosy)
 
+    def safe_shutdown(self):
+        try:
+            t = Twist()
+            self.cmd_pub.publish(t)
+            time.sleep(0.1)
+        except Exception:
+            pass
+
+
     def shape_detection_cb(self, msg: String):
         data = msg.data.strip()
 
@@ -199,6 +210,16 @@ class EBotNavigator(Node):
                     min_r = min(min_r, r)
             angle += self.scan.angle_increment
         return min_r
+
+    def left_turn_clear(self):
+        return self._min_distance_in_sector(
+            math.radians(20), math.radians(100)
+        ) > 0.7
+
+    def right_turn_clear(self):
+        return self._min_distance_in_sector(
+            math.radians(-100), math.radians(-20)
+        ) > 0.7
 
     def detect_front_obstacle(self):
         a = math.radians(FRONT_SECTOR_DEG)
@@ -321,7 +342,7 @@ class EBotNavigator(Node):
         m.points = pts
         return m
 
-    def publish_debug_markers(self, gx, gy, start=None, end=None):
+    def publish_debug_markers(self, gx, gy,turn_dir=None):
         markers = MarkerArray()
         stamp = rclpy.time.Time().to_msg()
         wp = Marker()
@@ -353,16 +374,45 @@ class EBotNavigator(Node):
         front_sector.header.stamp = stamp
         markers.markers.append(front_sector)
 
-        if start is not None and end is not None:
-            clearance_sector = self._create_sector("ebot_base_link", start, end, 0.8, 1.0, 1.0, 0.0, 11)
-            clearance_sector.header.stamp = stamp
-            markers.markers.append(clearance_sector)
+        if turn_dir == "left":
+            m = self.left_turn_sector_marker()
+            m.header.stamp = stamp
+            markers.markers.append(m)
+
+        elif turn_dir == "right":
+            m = self.right_turn_sector_marker()
+            m.header.stamp = stamp
+            markers.markers.append(m)
+
 
         self.marker_pub.publish(markers)
+
+    def left_turn_sector_marker(self):
+        return self._create_sector(
+            frame="ebot_base_link",
+            start_angle=math.radians(20),
+            end_angle=math.radians(100),
+            radius=0.8,
+            r=0.0, g=0.6, b=1.0,   # cyan/blue
+            mid=20
+        )
+
+    def right_turn_sector_marker(self):
+        return self._create_sector(
+            frame="ebot_base_link",
+            start_angle=math.radians(-100),
+            end_angle=math.radians(-20),
+            radius=0.8,
+            r=1.0, g=0.5, b=0.0,   # orange
+            mid=21
+        )
+
 
     # ---------- main control loop (uses dynamic_waypoints) ----------
     def control_loop(self):
         # wait for sensors
+        turn_dir = None
+
         if self.pose_x is None or self.scan is None:
             return
 
@@ -420,11 +470,11 @@ class EBotNavigator(Node):
         if obstacle_in_front:
             left_min, right_min = self.sector_left_right()
             if left_min >= right_min:
-                twist.angular.z = +2.0
+                twist.angular.z = +MAX_ANGULAR_SPEED
                 # twist.linear.x = min(MAX_LINEAR_SPEED, KP_LINEAR * 0.2)
                 print("obstacle-right :  avoiding it")
             else:
-                twist.angular.z = -2.0
+                twist.angular.z = -MAX_ANGULAR_SPEED
                 # twist.linear.x = min(MAX_LINEAR_SPEED, KP_LINEAR * 0.2)
                 print("obstacle-left :  avoiding it")
             twist.linear.x = 0.0
@@ -432,15 +482,23 @@ class EBotNavigator(Node):
         else:
             if distance > POS_TOLERANCE:
                 if abs(angle_err) > 0.1:
-                    clearance_start = angle_err - math.radians(50)
-                    clearance_end = angle_err + math.radians(50)
-                    sector_clear = self._min_distance_in_sector(clearance_start, clearance_end)
-                    if sector_clear > 0.7:
-                        twist.linear.x = 0.0
-                        twist.angular.z = max(-MAX_ANGULAR_SPEED, min(MAX_ANGULAR_SPEED, KP_ANGULAR * angle_err))
-                    else:
-                        twist.linear.x = min(MAX_LINEAR_SPEED, KP_LINEAR * 0.5)
-                        twist.angular.z = 0.0
+                    if angle_err > 0:  # target on LEFT
+                        turn_dir = "left"
+                        if self.left_turn_clear():
+                            twist.linear.x = 0.0
+                            twist.angular.z = min(MAX_ANGULAR_SPEED, KP_ANGULAR * angle_err)
+                        else:
+                            twist.linear.x = min(MAX_LINEAR_SPEED, 0.3)
+                            twist.angular.z = 0.0
+
+                    else:  # target on RIGHT
+                        turn_dir = "right"
+                        if self.right_turn_clear():
+                            twist.linear.x = 0.0
+                            twist.angular.z = max(-MAX_ANGULAR_SPEED, KP_ANGULAR * angle_err)
+                        else:
+                            twist.linear.x = min(MAX_LINEAR_SPEED, 0.3)
+                            twist.angular.z = 0.0
                 else:
                     twist.linear.x = min(MAX_LINEAR_SPEED, KP_LINEAR * distance)
                     twist.angular.z = max(-MAX_ANGULAR_SPEED, min(MAX_ANGULAR_SPEED, KP_ANGULAR * angle_err))
@@ -454,12 +512,12 @@ class EBotNavigator(Node):
 
             # stuck recovery
             if time.time() - self.last_move_time > STUCK_TIMEOUT:
-                twist.angular.z = 1.0
+                twist.angular.z = MAX_ANGULAR_SPEED
                 twist.linear.x = 0.0
                 self.last_move_time = time.time()
 
         # publish debug and command
-        self.publish_debug_markers(gx, gy, clearance_start, clearance_end)
+        self.publish_debug_markers(gx, gy, turn_dir)
         self.cmd_pub.publish(twist)
 
     def publish_stop(self):
@@ -469,14 +527,22 @@ class EBotNavigator(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = EBotNavigator()
+
+    def sigint_handler(signum, frame):
+        # This runs BEFORE rclpy shuts down
+        node.safe_shutdown()
+        node.get_logger().info("SIGINT → robot stopped safely")
+        rclpy.shutdown()
+
+    signal.signal(signal.SIGINT, sigint_handler)
+
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
-        node.get_logger().info("Shutdown requested")
     finally:
-        node.publish_stop()
-        node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            node.safe_shutdown()
+            node.destroy_node()
+            rclpy.shutdown()
 
 if __name__ == "__main__":
     main()
